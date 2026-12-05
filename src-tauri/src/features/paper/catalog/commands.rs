@@ -207,18 +207,24 @@ pub struct PaperUpdateMetaArgs {
     /// Vault-relative paper folder path.
     pub path: String,
     pub patch: papers::PaperMetaPatch,
+    #[serde(default)]
+    pub backfill_venue: bool,
 }
 
-/// Manually edit paper metadata (patch semantics: only provided fields change,
-/// empty strings clear). Marks the row `meta_source = "manual"`.
+/// Apply a metadata edit. Lookup refreshes only backfill venue metadata;
+/// explicit edits can replace and clear fields.
 #[tauri::command]
 #[specta::specta]
 pub async fn paper_update_meta(args: PaperUpdateMetaArgs) -> ApiResult<PaperRecord> {
     run_blocking(move || {
         let vault = try_vault!(&args.vault_path);
-        match service::normalize_paper_path(&args.path)
-            .and_then(|path| papers::update_meta(&vault, &path, &args.patch))
-        {
+        match service::normalize_paper_path(&args.path).and_then(|path| {
+            if args.backfill_venue {
+                papers::update_meta_backfilling_venue(&vault, &path, &args.patch)
+            } else {
+                papers::update_meta(&vault, &path, &args.patch)
+            }
+        }) {
             Ok(row) => ApiResult::ok(row),
             Err(e) => map_err(e),
         }
@@ -257,6 +263,7 @@ mod open_bundle_tests {
             issn: None,
             pmid: None,
             publication: None,
+            journal_abbreviation: None,
             volume: None,
             issue: None,
             pages: None,
@@ -329,6 +336,47 @@ mod open_bundle_tests {
         assert!(!bundle.has_tex);
         assert!(!bundle.has_paper_md);
         fs::remove_dir_all(vault).ok();
+    }
+
+    #[tokio::test]
+    async fn journal_abbreviation_update_and_get_use_the_paper_wire_contract() {
+        let vault = tempfile::tempdir().unwrap();
+        let path = "papers/review";
+        fs::create_dir_all(vault.path().join(path)).unwrap();
+        let mut record = sample_record(path, "review");
+        record.publication = Some("Physical Review B".into());
+        papers::upsert_paper(vault.path(), &record).unwrap();
+        let args = serde_json::from_value(serde_json::json!({
+            "vaultPath": vault.path(),
+            "path": path,
+            "patch": {"journalAbbreviation": "PRB"}
+        }))
+        .unwrap();
+        let update = serde_json::to_value(paper_update_meta(args).await).unwrap();
+        let get = serde_json::to_value(
+            paper_get(PaperGetArgs {
+                vault_path: vault.path().display().to_string(),
+                path: Some(path.into()),
+                id: None,
+            })
+            .await,
+        )
+        .unwrap();
+        for reply in [update, get] {
+            assert_eq!(reply["data"]["publication"], "Physical Review B", "{reply}");
+            assert_eq!(reply["data"]["journal_abbreviation"], "PRB", "{reply}");
+        }
+        let refresh = serde_json::from_value(serde_json::json!({
+            "vaultPath": vault.path(), "path": path, "backfillVenue": true,
+            "patch": {"publication": "Physical Review B", "journalAbbreviation": "Phys. Rev. B", "codeRepo": "https://example.org/repo"}
+        }))
+        .unwrap();
+        let refreshed = paper_update_meta(refresh).await.data.unwrap();
+        assert_eq!(refreshed.journal_abbreviation.as_deref(), Some("PRB"));
+        assert_eq!(
+            refreshed.code_repo.as_deref(),
+            Some("https://example.org/repo")
+        );
     }
 }
 

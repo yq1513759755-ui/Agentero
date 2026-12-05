@@ -258,7 +258,7 @@ async function runMetadataRefreshJob(ctx: TaskExecutorContext): Promise<void> {
 			const meta = await resolveIdentifierMetadata(paper.query);
 			const patch = resolvedMetaPatch(meta);
 			if (Object.keys(patch).length > 0 && paper.path) {
-				await updatePaperMeta(ctx.vaultPath, paper.path, patch);
+				await updatePaperMeta(ctx.vaultPath, paper.path, patch, true);
 				stats.updated++;
 				scheduleLibraryRefresh();
 			} else {

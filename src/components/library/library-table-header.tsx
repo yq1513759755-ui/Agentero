@@ -67,7 +67,11 @@ import {
 } from "@/lib/paper/custom-properties-store";
 import type { EasyScholarRankId } from "@/lib/paper/easy-scholar-ranks";
 import type { PaperTag } from "@/lib/paper/tags";
-import type { LibraryColumnPref, LibraryDateFormat } from "@/lib/settings";
+import type {
+	LibraryColumnPref,
+	LibraryDateFormat,
+	LibraryPublicationFormat,
+} from "@/lib/settings";
 
 type LibraryTableHeaderProps = {
 	t: CellT;
@@ -107,6 +111,8 @@ type LibraryTableHeaderProps = {
 	onToggleColumn: (key: SortKey) => void;
 	dateFormat: LibraryDateFormat;
 	onDateFormatChange: (format: LibraryDateFormat) => void;
+	publicationFormat: LibraryPublicationFormat;
+	onPublicationFormatChange: (format: LibraryPublicationFormat) => void;
 	onResetColumns: () => void;
 	onColumnReorder: (fromKey: SortKey, toKey: SortKey) => void;
 	onColumnResize: (key: SortKey, width: number | null, commit: boolean) => void;
@@ -144,6 +150,8 @@ export const LibraryTableHeader = memo(function LibraryTableHeader({
 	onToggleColumn,
 	dateFormat,
 	onDateFormatChange,
+	publicationFormat,
+	onPublicationFormatChange,
 	onResetColumns,
 	onColumnReorder,
 	onColumnResize,
@@ -659,6 +667,31 @@ export const LibraryTableHeader = memo(function LibraryTableHeader({
 									) : null}
 									{isPublication ? (
 										<>
+											<ContextMenuLabel>
+												{t("papersLibrary.publicationFormat.label")}
+											</ContextMenuLabel>
+											<ContextMenuRadioGroup
+												value={publicationFormat}
+												onValueChange={(value) => {
+													if (value === "full" || value === "short") {
+														onPublicationFormatChange(value);
+													}
+												}}
+											>
+												<ContextMenuRadioItem
+													value="full"
+													onSelect={(e) => e.preventDefault()}
+												>
+													{t("papersLibrary.publicationFormat.full")}
+												</ContextMenuRadioItem>
+												<ContextMenuRadioItem
+													value="short"
+													onSelect={(e) => e.preventDefault()}
+												>
+													{t("papersLibrary.publicationFormat.short")}
+												</ContextMenuRadioItem>
+											</ContextMenuRadioGroup>
+											<ContextMenuSeparator />
 											<ContextMenuLabel>
 												{t("papersLibrary.venueMetricsTitle")}
 											</ContextMenuLabel>

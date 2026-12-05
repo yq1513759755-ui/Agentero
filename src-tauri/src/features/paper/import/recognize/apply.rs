@@ -48,10 +48,13 @@ fn meta_update_in_place(
     probe: &PdfIdentProbe,
     meta_source: &str,
 ) -> Result<(), AppError> {
-    let old_title = record.title.clone();
     let path = record.path.clone();
-    apply_probe_fields(record, probe, meta_source);
-    papers::upsert_paper(vault, record)?;
+    let mut old_title = String::new();
+    *record = papers::mutate_paper_if_changed(vault, &path, |current| {
+        old_title = current.title.clone();
+        Ok(current.meta_source.as_deref() != Some("manual")
+            && apply_probe_fields(current, probe, meta_source))
+    })?;
     if record.title != old_title {
         log::info!(
             target: "agentero::import",
@@ -214,17 +217,23 @@ async fn rename_to_canonical(
 
     match result {
         Ok(rename_result) => {
-            record.path = to_rel.to_string();
-            record.id = base.clone();
-            let old_title = record.title.clone();
-            apply_probe_fields(&mut record, probe, "recognize");
-            if let Err(e) = papers::upsert_paper(vault, &record) {
+            let mut old_title = String::new();
+            let updated = papers::mutate_paper_if_changed(vault, to_rel, |current| {
+                let mut changed = current.id != base;
+                current.id.clone_from(&base);
+                old_title = current.title.clone();
+                if current.meta_source.as_deref() != Some("manual") {
+                    changed |= apply_probe_fields(current, probe, "recognize");
+                }
+                Ok(changed)
+            });
+            if let Err(e) = &updated {
                 // Paths are already consistent; stale metadata is recoverable
                 // (Edit Metadata / re-recognition) — never fail the job.
                 log::warn!(target: "agentero::import",
                     "post-rename metadata upsert failed: {e}");
             }
-            if record.title != old_title {
+            if let Some(record) = updated.ok().filter(|record| record.title != old_title) {
                 log::info!(
                     target: "agentero::import",
                     "recognize rename syncing NOTES.md: path={to_rel}, old_title={:?}, new_title={:?}",
@@ -321,6 +330,10 @@ fn merge_placeholder_into(
                 }
             }
         }
+        changed |= current.fill_publication_metadata(
+            probe.publication.as_deref(),
+            probe.journal_abbreviation.as_deref(),
+        );
         Ok(changed)
     });
     let target = match target {
@@ -399,6 +412,7 @@ mod tests {
             year: Some(2017),
             abstract_text: None,
             publication: None,
+            journal_abbreviation: None,
             volume: None,
             issue: None,
             pages: None,

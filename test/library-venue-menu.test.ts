@@ -7,7 +7,11 @@ import { LibraryTableHeader } from "@/components/library/library-table-header";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import i18n from "@/i18n";
 import type { EasyScholarRankId } from "@/lib/paper/easy-scholar-ranks";
-import type { LibraryColumnPref, LibraryDateFormat } from "@/lib/settings";
+import type {
+	LibraryColumnPref,
+	LibraryDateFormat,
+	LibraryPublicationFormat,
+} from "@/lib/settings";
 
 const columns: LibraryColumnPref[] = [
 	{ key: "title", visible: true },
@@ -25,6 +29,8 @@ let header: HTMLButtonElement;
 function Fixture() {
 	const [ranks, setRanks] = useState<EasyScholarRankId[]>(["if", "if5", "jci"]);
 	const [dateFormat, setDateFormat] = useState<LibraryDateFormat>("full");
+	const [publicationFormat, setPublicationFormat] =
+		useState<LibraryPublicationFormat>("full");
 	return createElement(
 		TooltipProvider,
 		null,
@@ -56,6 +62,8 @@ function Fixture() {
 				onToggleColumn: noop,
 				dateFormat,
 				onDateFormatChange: setDateFormat,
+				publicationFormat,
+				onPublicationFormatChange: setPublicationFormat,
 				onResetColumns: noop,
 				onColumnReorder: noop,
 				onColumnResize: noop,
@@ -110,7 +118,7 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-it("navigates from the column menu to venue metrics, toggles and reorders them, and restores focus", async () => {
+it("changes the venue name before toggling and reordering metrics, independently", async () => {
 	await act(async () => {
 		header.dispatchEvent(
 			new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
@@ -121,6 +129,16 @@ it("navigates from the column menu to venue metrics, toggles and reorders them, 
 	expectFocus("Venue", "menuitem");
 	await press("ArrowRight");
 	expectFocus("Show column", "menuitemcheckbox", true);
+	const nameFormats = document.activeElement?.closest('[role="menu"]');
+	expect(nameFormats?.textContent?.indexOf("Venue name")).toBeLessThan(
+		nameFormats?.textContent?.indexOf("Venue metrics") ?? -1,
+	);
+	await press("ArrowDown");
+	expectFocus("Full name", "menuitemradio", true);
+	await press("ArrowDown");
+	expectFocus("Abbreviated", "menuitemradio", false);
+	await press("Enter");
+	expectFocus("Abbreviated", "menuitemradio", true);
 	await press("ArrowDown");
 	expectFocus("IF", "menuitemcheckbox", true);
 	await press("ArrowDown");
@@ -147,6 +165,8 @@ it("navigates from the column menu to venue metrics, toggles and reorders them, 
 	expectFocus("Reset to defaults", "menuitem");
 	await press("Enter");
 	expectFocus("IF", "menuitemcheckbox", true);
+	await press("ArrowUp");
+	expectFocus("Abbreviated", "menuitemradio", true);
 	await press("Escape");
 	expect(document.activeElement).toBe(header);
 });
@@ -158,6 +178,9 @@ it.each([
 	await press(key, modifiers);
 	expectFocus("Date", "menuitem");
 	await press("ArrowRight");
+	const dateMenu = document.activeElement?.closest('[role="menu"]');
+	expect(dateMenu?.textContent).not.toContain("Venue name");
+	expect(dateMenu?.textContent).not.toContain("Venue metrics");
 	await press("ArrowDown");
 	expectFocus("Full date", "menuitemradio", true);
 	await press("ArrowDown");

@@ -275,6 +275,7 @@ fn map_work(work: &Value) -> Option<ApiPaper> {
             .map(String::from)
             .or_else(|| year.map(|y| format!("{y:04}"))),
         venue,
+        journal_abbreviation: None,
         volume,
         issue,
         pages,

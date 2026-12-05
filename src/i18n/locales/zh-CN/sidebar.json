@@ -245,6 +245,11 @@
 		"noMatch": "没有匹配的论文。",
 		"columnsMenuLabel": "列",
 		"showColumn": "显示此列",
+		"publicationFormat": {
+			"label": "期刊名称",
+			"full": "全称",
+			"short": "简称"
+		},
 		"venueMetricsTitle": "期刊指标",
 		"dateFormat": {
 			"label": "日期格式",
@@ -634,6 +639,7 @@
 		"authors": "作者",
 		"date": "日期",
 		"publication": "期刊 / 会议",
+		"journalAbbreviation": "期刊简称",
 		"unrated": "未评分",
 		"ratingValue": "{{rating}} 星（满分 5 星）",
 		"ratingSaveFailed": "无法保存评分。",

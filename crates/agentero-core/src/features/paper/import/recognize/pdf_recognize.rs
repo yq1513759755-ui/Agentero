@@ -665,6 +665,8 @@ pub struct PdfIdentProbe {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub publication: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub journal_abbreviation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issue: Option<String>,
@@ -705,6 +707,7 @@ impl PdfIdentProbe {
             year: meta.year,
             abstract_text: meta.abstract_text.clone(),
             publication: meta.publication.clone(),
+            journal_abbreviation: meta.journal_abbreviation.clone(),
             volume: meta.volume.clone(),
             issue: meta.issue.clone(),
             pages: meta.pages.clone(),
@@ -726,6 +729,7 @@ impl PdfIdentProbe {
             year: None,
             abstract_text: None,
             publication: None,
+            journal_abbreviation: None,
             volume: None,
             issue: None,
             pages: None,
@@ -767,12 +771,17 @@ pub fn canonical_base_id(probe: &PdfIdentProbe) -> Option<String> {
 /// probe values overwrite; placeholders start empty so this never discards
 /// information. `meta_source` records the provenance (`recognize` /
 /// `local-unresolved`).
-pub fn apply_probe_fields(record: &mut PaperRecord, probe: &PdfIdentProbe, meta_source: &str) {
+pub fn apply_probe_fields(
+    record: &mut PaperRecord,
+    probe: &PdfIdentProbe,
+    meta_source: &str,
+) -> bool {
     fn take(slot: &mut Option<String>, incoming: &Option<String>) {
         if let Some(v) = incoming.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
             *slot = Some(v.to_string());
         }
     }
+    let before = record.clone();
     if let Some(title) = probe
         .title
         .as_deref()
@@ -790,13 +799,16 @@ pub fn apply_probe_fields(record: &mut PaperRecord, probe: &PdfIdentProbe, meta_
     take(&mut record.doi, &probe.doi);
     take(&mut record.arxiv_id, &probe.arxiv_id);
     take(&mut record.abstract_text, &probe.abstract_text);
-    take(&mut record.publication, &probe.publication);
+    record.fill_publication_metadata(
+        probe.publication.as_deref(),
+        probe.journal_abbreviation.as_deref(),
+    );
     take(&mut record.volume, &probe.volume);
     take(&mut record.issue, &probe.issue);
     take(&mut record.pages, &probe.pages);
     take(&mut record.publisher, &probe.publisher);
     record.meta_source = Some(meta_source.to_string());
-    record.updated_at = crate::time::now_rfc3339_millis();
+    *record != before
 }
 
 /// Probe → recognizer → identifier resolution or a conservative title lookup.
@@ -1222,6 +1234,21 @@ pub fn meta_from_recognize(hit: &RecognizeHit, fallback_id: &str) -> PaperRecord
 mod tests {
     use super::*;
     use crate::features::paper::import::pdf_parse::ProbeLine;
+
+    #[test]
+    fn pdf_probe_roundtrips_resolved_journal_abbreviation() {
+        let mut source = PaperRecord::local_pdf("review".into(), "Review".into());
+        source.publication = Some("Physical Review B".into());
+        source.journal_abbreviation = Some("Phys. Rev. B".into());
+        let probe = PdfIdentProbe::from_meta("review.pdf", &source, "crossref");
+        let wire = serde_json::to_value(&probe).unwrap();
+        assert_eq!(wire["journalAbbreviation"], "Phys. Rev. B");
+        let mut target = PaperRecord::local_pdf("review".into(), "Review".into());
+        assert!(apply_probe_fields(&mut target, &probe, "recognize"));
+        assert_eq!(target.publication, source.publication);
+        assert_eq!(target.journal_abbreviation, source.journal_abbreviation);
+        assert!(!apply_probe_fields(&mut target, &probe, "recognize"));
+    }
 
     fn word(text: &str, x: f32, y: f32, size: f32) -> ProbeWord {
         ProbeWord {

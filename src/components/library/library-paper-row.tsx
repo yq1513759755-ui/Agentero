@@ -28,7 +28,12 @@ type LibraryPaperRowProps = {
 	/** Stable `t` + `onCellCopy` pair shared by all rows (memo friendly). */
 	ctx: Pick<
 		CellCtx,
-		"t" | "vaultPath" | "onCellCopy" | "easyScholarRanks" | "dateFormat"
+		| "t"
+		| "vaultPath"
+		| "onCellCopy"
+		| "easyScholarRanks"
+		| "dateFormat"
+		| "publicationFormat"
 	>;
 	/** Selection mode: draw the leading checkbox cell. */
 	showSelection: boolean;
@@ -67,6 +72,7 @@ export const LibraryPaperRow = memo(function LibraryPaperRow({
 		onCellCopy: ctx.onCellCopy,
 		easyScholarRanks: ctx.easyScholarRanks,
 		dateFormat: ctx.dateFormat,
+		publicationFormat: ctx.publicationFormat,
 		heat,
 		tags: row.tags,
 	};

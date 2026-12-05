@@ -345,8 +345,11 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
 /// official builds still open it and upstream's later steps keep their
 /// numbers. Each runs after the ladder on every open; an existing column is
 /// skipped the same way `script_tolerant` steps skip it.
-const LOCAL_PAPER_COLUMNS: &[&str] = &["ALTER TABLE papers ADD COLUMN rating INTEGER
-     CHECK (rating IS NULL OR (typeof(rating) = 'integer' AND rating BETWEEN 1 AND 5));"];
+const LOCAL_PAPER_COLUMNS: &[&str] = &[
+    "ALTER TABLE papers ADD COLUMN rating INTEGER
+     CHECK (rating IS NULL OR (typeof(rating) = 'integer' AND rating BETWEEN 1 AND 5));",
+    "ALTER TABLE papers ADD COLUMN journal_abbreviation TEXT;",
+];
 
 fn ensure_local_paper_columns(conn: &Connection) -> Result<(), AppError> {
     for sql in LOCAL_PAPER_COLUMNS {
@@ -396,6 +399,52 @@ fn set_schema_version(conn: &Connection, version: i32) -> Result<(), AppError> {
 mod tests {
     use super::*;
     use std::env;
+
+    #[test]
+    fn migrates_v13_catalog_with_null_journal_abbreviation() {
+        let vault = tempfile::tempdir().unwrap();
+        let db = catalog_db_path(vault.path());
+        fs::create_dir_all(db.parent().unwrap()).unwrap();
+        let conn = Connection::open(db).unwrap();
+        crate::sqlite::run_migrations(
+            &conn,
+            crate::sqlite::DbMsgs::CATALOG,
+            13,
+            &MIGRATION_STEPS[..13],
+            set_schema_version,
+        )
+        .unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 13);
+        conn.execute(
+            "INSERT INTO papers (path, id, type, title, publication, doi, date, volume, issue,
+                pages, is_read, authors_json, custom_props_json, added_at, updated_at)
+             VALUES ('papers/review', 'review', 'doi', 'Example', 'Physical Review B',
+                '10.1103/PhysRevB.103.224505', '2021-06-11', '103', '22', '224505', 1,
+                ?1, ?2, '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')",
+            [r#"["A. Author"]"#, r#"{"topic":"physics"}"#],
+        )
+        .unwrap();
+        drop(conn);
+
+        for _ in 0..2 {
+            let conn = ensure_catalog(vault.path()).unwrap();
+            assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+            let paper = super::super::papers::get_conn(&conn, "papers/review")
+                .unwrap()
+                .unwrap();
+            assert_eq!(paper.publication.as_deref(), Some("Physical Review B"));
+            assert_eq!(paper.journal_abbreviation, None);
+            assert_eq!(paper.doi.as_deref(), Some("10.1103/PhysRevB.103.224505"));
+            assert_eq!(paper.date.as_deref(), Some("2021-06-11"));
+            assert_eq!(paper.volume.as_deref(), Some("103"));
+            assert_eq!(paper.issue.as_deref(), Some("22"));
+            assert_eq!(paper.pages.as_deref(), Some("224505"));
+            assert!(paper.is_read);
+            assert_eq!(paper.authors, ["A. Author"]);
+            assert_eq!(paper.custom_props["topic"], "physics");
+            assert_eq!(paper.updated_at, "2026-01-02T00:00:00.000Z");
+        }
+    }
 
     #[test]
     fn ensure_catalog_creates_schema_current() {

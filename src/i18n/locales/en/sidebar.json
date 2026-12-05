@@ -260,6 +260,11 @@
 		"noMatch": "No papers match your search.",
 		"columnsMenuLabel": "Columns",
 		"showColumn": "Show column",
+		"publicationFormat": {
+			"label": "Venue name",
+			"full": "Full name",
+			"short": "Abbreviated"
+		},
 		"venueMetricsTitle": "Venue metrics",
 		"dateFormat": {
 			"label": "Date format",
@@ -673,6 +678,7 @@
 		"authors": "Authors",
 		"date": "Date",
 		"publication": "Venue",
+		"journalAbbreviation": "Journal abbreviation",
 		"unrated": "Not rated",
 		"ratingValue": "{{rating}} out of 5 stars",
 		"ratingSaveFailed": "Could not save the rating.",
