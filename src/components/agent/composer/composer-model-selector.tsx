@@ -1,4 +1,4 @@
-import { ChevronDown, LoaderCircle, Star } from "lucide-react";
+import { Box, ChevronDown, LoaderCircle, Star } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ComposerReasoningEffort } from "@/components/agent/composer/composer-reasoning-effort";
@@ -36,6 +36,7 @@ export function ComposerModelSelector({
 	effortOptions,
 	reasoningEffort,
 	onReasoningEffortChange,
+	align = "start",
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -50,9 +51,14 @@ export function ComposerModelSelector({
 	effortOptions: AgentEffortChoice[];
 	reasoningEffort: string | null;
 	onReasoningEffortChange: (id: string) => void;
+	/** Popover edge that lines up with the trigger (`end` near the send button). */
+	align?: "start" | "end";
 }) {
 	const { t } = useTranslation("agent");
 	const searchRef = useRef<HTMLInputElement>(null);
+	const triggerLabelRef = useRef<HTMLSpanElement>(null);
+	/** Keep the picker inside the Agent panel so it never covers the main pane. */
+	const [boundary, setBoundary] = useState<HTMLElement | null>(null);
 	const selectedItemRef = useRef<HTMLDivElement>(null);
 	const [pendingLocate, setPendingLocate] = useState<string | null>(null);
 	const [highlightedModelId, setHighlightedModelId] = useState<string | null>(
@@ -104,6 +110,13 @@ export function ComposerModelSelector({
 		<ModelSelector
 			open={open}
 			onOpenChange={(next) => {
+				if (next) {
+					setBoundary(
+						triggerLabelRef.current?.closest<HTMLElement>(
+							"[data-agent-panel]",
+						) ?? null,
+					);
+				}
 				onOpenChange(next);
 				if (!next) {
 					setModelQuery("");
@@ -122,10 +135,21 @@ export function ComposerModelSelector({
 							models.length > 0 || selectedModelName
 								? t("models.selectTooltip")
 								: t("models.customOrReportedTooltip"),
-						side: "bottom",
+						side: "top",
 					}}
 				>
-					<span className="min-w-0 flex-1 truncate text-sm">
+					{/* Tighter than the Agent name's 18rem: on a 260px rail the
+					    label would be ~24px once Agent, history, quick and send
+					    are counted. Keep the picker; the name stays in sr-only
+					    and the existing tooltip. */}
+					<Box
+						className="hidden size-3.5 shrink-0 @max-[17.5rem]/composer-foot:block"
+						aria-hidden
+					/>
+					<span
+						ref={triggerLabelRef}
+						className="min-w-0 flex-1 truncate text-sm @max-[17.5rem]/composer-foot:sr-only"
+					>
 						{selectedModelName ??
 							(warming ? t("models.loading") : t("models.button"))}
 					</span>
@@ -133,7 +157,14 @@ export function ComposerModelSelector({
 				</PromptInputButton>
 			</ModelSelectorTrigger>
 			<ModelSelectorContent
-				className="sm:max-w-md"
+				side="top"
+				align={align}
+				collisionBoundary={boundary ?? undefined}
+				style={
+					boundary
+						? { maxWidth: Math.max(boundary.clientWidth - 16, 240) }
+						: undefined
+				}
 				onOpenAutoFocus={(event) => {
 					event.preventDefault();
 					searchRef.current?.focus();
@@ -141,7 +172,7 @@ export function ComposerModelSelector({
 				header={
 					modelId || selectedModelName ? (
 						<div className="min-w-0 space-y-2 border-b px-3 py-3">
-							<div className="pr-8 text-xs text-muted-foreground">
+							<div className="text-xs text-muted-foreground">
 								{t("models.currentSelection")}
 							</div>
 							<div className="flex min-w-0 items-baseline gap-2">
