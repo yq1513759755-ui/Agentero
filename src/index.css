@@ -1750,6 +1750,20 @@ body.agentero-dockview-dragging * {
 }
 
 /*
+ * Right sidebar tab strip: same ground as the library, so the rail does not
+ * open with a gray band that the center document tabs do not have. Do not
+ * change the shared dock token — workspace and Zen still use the muted mix.
+ */
+[data-right-sidebar].agentero-dockview {
+	--dv-tabs-and-actions-container-background-color: var(--background);
+	--dv-activegroup-hiddenpanel-tab-background-color: color-mix(
+		in oklab,
+		var(--muted) 28%,
+		var(--background)
+	);
+}
+
+/*
  * Code block syntax highlighting. lowlight (via @platejs/code-block) emits
  * highlight.js token class names (.hljs-keyword etc.) on code_syntax leaves;
  * these rules give them color. Scoped to .agentero-codeblock so inline code

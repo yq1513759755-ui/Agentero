@@ -34,7 +34,6 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { PaneHeader } from "@/components/shell/pane-header";
 import { sidebarTabContextMenuItems } from "@/components/shell/sidebar-tab-menu";
 import { Button } from "@/components/ui/button";
 import { Command, CommandItem, CommandList } from "@/components/ui/command";
@@ -180,20 +179,34 @@ function onOpenAgentSettings(): void {
 function AgentRailShell({ title }: { title: string }) {
 	return (
 		<section
-			className="flex h-full min-h-0 select-none flex-col bg-sidebar"
+			className="flex h-full min-h-0 select-none flex-col bg-background"
 			aria-label={title}
 			aria-busy="true"
 		>
-			<PaneHeader>
-				<span className="truncate font-medium">{title}</span>
-			</PaneHeader>
 			<div className="flex min-h-0 flex-1 flex-col gap-3 px-3 py-4">
 				<Skeleton className="h-3 w-2/3" />
 				<Skeleton className="h-3 w-full" />
 				<Skeleton className="h-3 w-5/6" />
 			</div>
-			<div className="shrink-0 border-t px-3 py-3">
-				<Skeleton className="h-16 w-full" />
+			{/* Compact flush composer at the default 320px rail: hairline,
+			    one input line with send, then attach / Agent (icon + chevron)
+			    / model name / history / quick. This shell is rail-only. */}
+			<div className="flex shrink-0 flex-col gap-2.5 border-border/40 border-t px-3 pt-3.5 pb-3">
+				<div className="flex items-center gap-1">
+					<Skeleton className="h-4 w-2/5" />
+					<Skeleton className="ml-auto size-7 shrink-0 rounded-full" />
+				</div>
+				<div className="flex items-center gap-2">
+					<div className="flex min-w-0 flex-1 items-center gap-1">
+						<Skeleton className="size-7 shrink-0 rounded-md" />
+						<Skeleton className="h-7 w-12 shrink-0 rounded-md" />
+						<Skeleton className="h-7 w-36 min-w-0 rounded-md" />
+					</div>
+					<div className="flex shrink-0 items-center gap-0.5">
+						<Skeleton className="size-7 rounded-md" />
+						<Skeleton className="size-7 rounded-md" />
+					</div>
+				</div>
 			</div>
 		</section>
 	);
@@ -369,6 +382,7 @@ function SidebarAgent({
 								restoringHistory={Boolean(historyItem)}
 								suppressHistoryImport={scope.scopeId !== null}
 								title={agentTitle}
+								chromeShowsSessionTitle
 								onOpenAgentSettings={onOpenAgentSettings}
 								onOpenSource={
 									agentWindowOpen ? openSidebarCitation : openCitation
@@ -853,7 +867,7 @@ function SidebarDock({ vaultPath }: { vaultPath: string }) {
 			ref={root}
 			data-right-sidebar
 			tabIndex={-1}
-			className="agentero-dockview agentero-dock-global h-full min-h-0 min-w-0 bg-sidebar"
+			className="agentero-dockview agentero-dock-global h-full min-h-0 min-w-0 bg-background"
 			aria-label={t("titlebar.showRightSidebar")}
 		>
 			<DockviewReact
