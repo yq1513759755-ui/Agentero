@@ -336,7 +336,27 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
         SCHEMA_VERSION,
         &MIGRATION_STEPS,
         set_schema_version,
-    )
+    )?;
+    ensure_local_paper_columns(conn)
+}
+
+/// Columns this build adds to `papers` on top of upstream's ladder. They do
+/// not bump [`SCHEMA_VERSION`]: the catalog stays at upstream's version, so
+/// official builds still open it and upstream's later steps keep their
+/// numbers. Each runs after the ladder on every open; an existing column is
+/// skipped the same way `script_tolerant` steps skip it.
+const LOCAL_PAPER_COLUMNS: &[&str] = &["ALTER TABLE papers ADD COLUMN rating INTEGER
+     CHECK (rating IS NULL OR (typeof(rating) = 'integer' AND rating BETWEEN 1 AND 5));"];
+
+fn ensure_local_paper_columns(conn: &Connection) -> Result<(), AppError> {
+    for sql in LOCAL_PAPER_COLUMNS {
+        match conn.execute_batch(sql) {
+            Ok(()) => {}
+            Err(e) if e.to_string().contains("duplicate column name") => {}
+            Err(e) => return Err(AppError::message(format!("catalog local column: {e}"))),
+        }
+    }
+    Ok(())
 }
 
 /// v7: data-only migration inside one transaction. Legacy writers emitted

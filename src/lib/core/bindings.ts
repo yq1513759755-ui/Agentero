@@ -446,6 +446,7 @@ export const commands = {
 	paperRepath: (args: PaperRepathArgs) => __TAURI_INVOKE<ApiResult<PaperRepathResult>>("paper_repath", { args }),
 	/**  Update catalog `is_read` after paper-reader workflow completes (or reset). */
 	paperSetIsRead: (args: PaperSetIsReadArgs) => __TAURI_INVOKE<ApiResult<PaperRecord_Serialize>>("paper_set_is_read", { args }),
+	paperSetRating: (args: PaperSetRatingArgs) => __TAURI_INVOKE<ApiResult<PaperRecord_Serialize>>("paper_set_rating", { args }),
 	/**
 	 *  Manually edit paper metadata (patch semantics: only provided fields change,
 	 *  empty strings clear). Marks the row `meta_source = "manual"`.
@@ -664,6 +665,7 @@ export const commands = {
 	remotePaperRescan: (args: RemoteSessionArgs) => typedError<ApiResult<RemotePaperRescanResult>, string>(__TAURI_INVOKE("remote_paper_rescan", { args })),
 	remotePaperSetTags: (args: RemotePaperSetTagsArgs) => typedError<ApiResult<PaperRecord_Serialize>, string>(__TAURI_INVOKE("remote_paper_set_tags", { args })),
 	remotePaperSetIsRead: (args: RemotePaperSetIsReadArgs) => typedError<ApiResult<PaperRecord_Serialize>, string>(__TAURI_INVOKE("remote_paper_set_is_read", { args })),
+	remotePaperSetRating: (args: RemotePaperSetRatingArgs) => typedError<ApiResult<PaperRecord_Serialize>, string>(__TAURI_INVOKE("remote_paper_set_rating", { args })),
 	remoteCacheFile: (args: RemoteCacheFileArgs) => typedError<ApiResult<RemoteCacheFileResult>, string>(__TAURI_INVOKE("remote_cache_file", { args })),
 	remoteCacheClear: (args: RemoteCacheClearArgs) => typedError<ApiResult<RemoteCacheClearResult>, string>(__TAURI_INVOKE("remote_cache_clear", { args })),
 	/**  Catalog-style scan of common agents on the remote host (`command -v`). */
@@ -5477,6 +5479,8 @@ export type PaperRecord_Deserialize = {
 	status: string,
 	/**  Whether paper-reader workflow has completed for this paper. */
 	is_read?: boolean,
+	/**  User-assigned stars (1–5); omitted if unrated. */
+	rating: number | null,
 	/**  Zotero itemID this paper is linked to (bidirectional sync). */
 	zotero_item_id: number | null,
 	/**  ISO 8601 watermark of the last Zotero sync touching this paper. */
@@ -5543,6 +5547,8 @@ export type PaperRecord_Serialize = {
 	status: string,
 	/**  Whether paper-reader workflow has completed for this paper. */
 	is_read: boolean,
+	/**  User-assigned stars (1–5); omitted if unrated. */
+	rating?: number | null,
 	/**  Zotero itemID this paper is linked to (bidirectional sync). */
 	zotero_item_id?: number | null,
 	/**  ISO 8601 watermark of the last Zotero sync touching this paper. */
@@ -5647,6 +5653,12 @@ export type PaperSetPageCountsArgs = {
 	vaultPath: string,
 	/**  vault-relative paper path → page count. */
 	counts: { [key in string]: number },
+};
+
+export type PaperSetRatingArgs = {
+	vaultPath: string,
+	path: string,
+	rating: number | null,
 };
 
 export type PaperSetTagsArgs = {
@@ -6005,6 +6017,12 @@ export type RemotePaperSetIsReadArgs = {
 	sessionId: string,
 	path: string,
 	isRead: boolean,
+};
+
+export type RemotePaperSetRatingArgs = {
+	sessionId: string,
+	path: string,
+	rating: number | null,
 };
 
 export type RemotePaperSetTagsArgs = {
