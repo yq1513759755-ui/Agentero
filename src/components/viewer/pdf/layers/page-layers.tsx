@@ -833,6 +833,12 @@ export const PdfPageLayers = memo(function PdfPageLayers({
 				: pins,
 		[pins, translationVisible],
 	);
+	// Layout boxes the rail's hover leader routes around (none until layout ran).
+	const pageLayoutRegions = layout.rawRegionsByPage.get(pageIndex);
+	const connectorObstacles = useMemo(
+		() => pageLayoutRegions?.map((region) => region.bbox),
+		[pageLayoutRegions],
+	);
 	// Gutter comment cards open from these, so they share the pins' placement.
 	const annotatePins = useMemo(
 		() => shownPins.filter((pin) => pin.kind === "annotate"),
@@ -1885,6 +1891,7 @@ export const PdfPageLayers = memo(function PdfPageLayers({
 						annotatePins={annotatePins}
 						pageWidthPx={width}
 						pageHeightPx={height}
+						connectorObstacles={connectorObstacles}
 						editingId={marks.editingCommentId}
 						wikiTarget={marks.commentWikiTarget}
 						hoveredId={hoveredCommentId}
