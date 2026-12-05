@@ -2,6 +2,7 @@ import { History, Pencil, Plus, Trash2 } from "lucide-react";
 import {
 	type ReactNode,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -490,7 +491,8 @@ function SidebarHistorySessions({
 	);
 }
 
-/** Sidebar-mode header: new chat + history popover (+ optional actions). */
+/** History trigger: new chat sits beside it in the pane header, or in the
+ *  popover header when the trigger is in the rail composer foot. */
 export function SidebarHistoryTrailing({
 	historyOpen,
 	separateHistory,
@@ -502,6 +504,9 @@ export function SidebarHistoryTrailing({
 	submitting,
 	headerActions,
 	onNewConversation,
+	showNewConversation = true,
+	sessionActions,
+	inComposerFooter = false,
 	onOpenSession,
 	onDeleteSession,
 }: {
@@ -515,33 +520,69 @@ export function SidebarHistoryTrailing({
 	submitting: boolean;
 	headerActions?: ReactNode;
 	onNewConversation: () => void;
+	/** Hide when already on a blank draft; the plus would do nothing visible. */
+	showNewConversation?: boolean;
+	/** Extra session actions (fork / save) shown in the history popover. */
+	sessionActions?: ReactNode;
+	/** Sits in the composer foot: match the 28px icon buttons beside it. */
+	inComposerFooter?: boolean;
 	onOpenSession: (item: ChatSessionHistoryItem) => void;
 	onDeleteSession: (
 		item: ChatSessionHistoryItem,
 	) => Promise<AcpDeleteSessionResult>;
 }) {
 	const { t } = useTranslation("agent");
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const [boundary, setBoundary] = useState<HTMLElement | null>(null);
+
+	// Same panel element the model picker and Agent menu use. Measure whenever
+	// this trigger is in the rail foot so a first paint with the popover already
+	// open still gets the constraint.
+	useLayoutEffect(() => {
+		if (!inComposerFooter) {
+			setBoundary(null);
+			return;
+		}
+		setBoundary(
+			triggerRef.current?.closest<HTMLElement>("[data-agent-panel]") ?? null,
+		);
+	}, [inComposerFooter]);
+
+	const newConversationButton = showNewConversation ? (
+		<Button
+			type="button"
+			variant="ghost"
+			size="icon-xs"
+			className={inComposerFooter ? "size-7 text-foreground" : undefined}
+			aria-label={t("tabs.new")}
+			title={t("tabs.new")}
+			disabled={submitting}
+			onClick={() => {
+				onNewConversation();
+				// The plus lives inside the open popover in the rail foot; close it
+				// so the new draft is not hidden under the history list.
+				if (inComposerFooter) onHistoryOpenChange(false);
+			}}
+		>
+			<Plus className={inComposerFooter ? "size-3.5" : "size-4"} />
+		</Button>
+	) : null;
 
 	return (
 		<>
-			<Button
-				type="button"
-				variant="ghost"
-				size="icon-xs"
-				aria-label={t("tabs.new")}
-				title={t("tabs.new")}
-				disabled={submitting}
-				onClick={onNewConversation}
-			>
-				<Plus className="size-4" />
-			</Button>
+			{inComposerFooter ? null : newConversationButton}
 			<Popover open={historyOpen} onOpenChange={onHistoryOpenChange}>
 				<PopoverTrigger asChild>
 					<Button
+						ref={triggerRef}
 						type="button"
 						variant="ghost"
 						size="sm"
-						className="h-7 gap-1 px-1.5 font-normal text-muted-foreground text-sm leading-none hover:text-foreground"
+						className={
+							inComposerFooter
+								? "size-7 px-0 text-foreground"
+								: "h-7 gap-1 px-1.5 font-normal text-muted-foreground text-sm leading-none hover:text-foreground"
+						}
 						aria-label={t("history.aria")}
 						title={t("history.label")}
 						disabled={submitting}
@@ -550,7 +591,20 @@ export function SidebarHistoryTrailing({
 					</Button>
 				</PopoverTrigger>
 				<PopoverContent
+					// Rail composer foot sits at the panel bottom: open upward
+					// like the model picker and Agent menu. The pane-header
+					// trigger still opens downward.
+					side={inComposerFooter ? "top" : "bottom"}
 					align="end"
+					collisionBoundary={
+						inComposerFooter ? (boundary ?? undefined) : undefined
+					}
+					collisionPadding={inComposerFooter ? 8 : undefined}
+					style={
+						inComposerFooter && boundary
+							? { maxWidth: Math.max(boundary.clientWidth - 16, 240) }
+							: undefined
+					}
 					className="w-80 gap-0 p-0"
 					onInteractOutside={(event) => {
 						if (isHistoryDeleteConfirm(event.target)) event.preventDefault();
@@ -560,12 +614,22 @@ export function SidebarHistoryTrailing({
 					}}
 				>
 					<PopoverHeader className="border-b px-3 py-2">
-						<PopoverTitle className="font-medium text-sm leading-none">
-							{t("history.title")}
-						</PopoverTitle>
-						<PopoverDescription className="text-muted-foreground text-sm leading-snug">
-							{t("history.description")}
-						</PopoverDescription>
+						<div className="flex items-start justify-between gap-2">
+							<div className="min-w-0">
+								<PopoverTitle className="font-medium text-sm leading-none">
+									{t("history.title")}
+								</PopoverTitle>
+								<PopoverDescription className="text-muted-foreground text-sm leading-snug">
+									{t("history.description")}
+								</PopoverDescription>
+							</div>
+							{sessionActions || (inComposerFooter && newConversationButton) ? (
+								<div className="flex shrink-0 items-center gap-0.5">
+									{sessionActions}
+									{inComposerFooter ? newConversationButton : null}
+								</div>
+							) : null}
+						</div>
 					</PopoverHeader>
 					{historyOpen && (
 						<SidebarHistorySessions

@@ -84,6 +84,11 @@ export type AgentPanelProps = {
 	headerActions?: ReactNode;
 	autoFocus?: boolean;
 	title?: string;
+	/**
+	 * Host chrome already shows the session title or the panel title
+	 * (the right-sidebar tab). The pane header must not repeat it.
+	 */
+	chromeShowsSessionTitle?: boolean;
 	/** Open Settings → Agent (ACP backend registry). */
 	onOpenAgentSettings?: () => void;
 	/**

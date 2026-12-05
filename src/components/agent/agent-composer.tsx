@@ -1,6 +1,7 @@
 import { ImageIcon } from "lucide-react";
 import {
 	type KeyboardEvent,
+	type PointerEvent,
 	type DragEvent as ReactDragEvent,
 	type ReactNode,
 	type RefObject,
@@ -124,6 +125,13 @@ export type AgentComposerProps = {
 	footerEnd?: ReactNode;
 	/** Workspace tab: drop the outer tinted band / top rule; only the input card remains. */
 	seamless?: boolean;
+	/** Rail / pop-out: no raised input card; the field sits on the panel ground. */
+	flush?: boolean;
+	/** Rail: content tied to the input (e.g. draft suggestions), directly above the input card. */
+	aboveShell?: ReactNode;
+	/** Flush only: drag the top hairline to resize. Omit to keep the external handle. */
+	onResizePointerDown?: (event: PointerEvent<HTMLButtonElement>) => void;
+	onResizeKeyDown?: (event: KeyboardEvent<HTMLButtonElement>) => void;
 	activeTabIsRunning: boolean;
 	switching: boolean;
 	submitting: boolean;
@@ -188,6 +196,10 @@ export function AgentComposer(props: AgentComposerProps) {
 		compact = false,
 		wide = false,
 		seamless = false,
+		flush = false,
+		aboveShell,
+		onResizePointerDown,
+		onResizeKeyDown,
 		activeTabIsRunning,
 		switching,
 		submitting,
@@ -358,7 +370,11 @@ export function AgentComposer(props: AgentComposerProps) {
 	} = useComposerFileDrag();
 	// Workspace tabs round the input shell more and float it a little higher
 	// off the panel bottom (the rail keeps its tighter spacing).
-	const shellRadiusClass = seamless ? "rounded-2xl" : "rounded-xl";
+	const shellRadiusClass = flush
+		? "rounded-none"
+		: seamless
+			? "rounded-2xl"
+			: "rounded-xl";
 
 	return (
 		<div
@@ -369,19 +385,44 @@ export function AgentComposer(props: AgentComposerProps) {
 				// the InputGroup width / distance to the panel bottom do not jump
 				// when crossing the compact height threshold.
 				"flex shrink-0 flex-col",
-				seamless
-					? "border-t-0 bg-transparent pb-4.5"
-					: "border-t bg-muted/10 pb-3",
-				wide ? "px-5 lg:px-10" : "px-3",
-				compact ? "gap-1 pt-2" : "gap-2 pt-3",
+				// Transparent in both modes: the input card is the only raised surface.
+				// Flush has no card to clear; the footer's own pb keeps the air.
+				seamless ? "pb-4.5" : flush ? "pb-1" : "pb-3",
+				// Flush: no horizontal pad on this column so the input's top
+				// hairline can span the rail. Chips / queue / field keep inset.
+				flush
+					? compact
+						? "gap-1"
+						: "gap-2"
+					: [
+							wide ? "px-5 lg:px-10" : "px-3",
+							compact ? "gap-1 pt-2" : "gap-2 pt-3",
+						],
 			)}
 		>
+			{flush && aboveShell ? (
+				<div className={cn("px-3 empty:hidden", compact ? "pt-2" : "pt-3")}>
+					{aboveShell}
+				</div>
+			) : (
+				aboveShell
+			)}
 			{hasQueuedMessages ? (
-				<ComposerQueue
-					compact={compact}
-					messageQueue={props.messageQueue}
-					onRemoveQueuedMessage={props.onRemoveQueuedMessage}
-				/>
+				flush ? (
+					<div className="px-3">
+						<ComposerQueue
+							compact={compact}
+							messageQueue={props.messageQueue}
+							onRemoveQueuedMessage={props.onRemoveQueuedMessage}
+						/>
+					</div>
+				) : (
+					<ComposerQueue
+						compact={compact}
+						messageQueue={props.messageQueue}
+						onRemoveQueuedMessage={props.onRemoveQueuedMessage}
+					/>
+				)
 			) : null}
 			<div
 				ref={shellRef}
@@ -398,6 +439,7 @@ export function AgentComposer(props: AgentComposerProps) {
 					<div
 						className={cn(
 							"flex shrink-0 items-center gap-1.5",
+							flush && "px-3",
 							compact ? "flex-nowrap overflow-hidden" : "flex-wrap",
 						)}
 					>
@@ -442,19 +484,42 @@ export function AgentComposer(props: AgentComposerProps) {
 						compact ? "flex items-end" : "flex-1",
 					)}
 				>
+					{flush && onResizePointerDown ? (
+						<button
+							type="button"
+							aria-label={t("composer.resizeHandle")}
+							title={t("composer.resizeHandle")}
+							className="group absolute top-0 right-0 left-0 z-10 h-2 -translate-y-1/2 cursor-row-resize touch-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+							onPointerDown={onResizePointerDown}
+							onKeyDown={onResizeKeyDown}
+						>
+							<div className="-translate-x-1/2 -translate-y-1/2 absolute top-1/2 left-1/2 h-px w-12 rounded-full bg-transparent transition-colors group-hover:bg-foreground/35 group-active:bg-foreground/45" />
+						</button>
+					) : null}
 					<PromptInput
 						className={cn("w-full", compact ? "flex items-end" : "h-full")}
 						inputGroupClassName={cn(
-							"!flex min-h-0 !flex-col overflow-hidden border border-border shadow-none transition-[background-color,box-shadow,border-color] duration-150 [--composer-surface:var(--card)]",
+							"!flex min-h-0 !flex-col overflow-hidden shadow-none transition-[background-color,box-shadow,border-color] duration-150",
 							shellRadiusClass,
 							compact ? "h-auto" : "!h-full",
 							// Keep the same surface while any child is disabled or a run is
 							// in progress — never dim / recolor the composer for "processing".
-							"bg-(--composer-surface) has-disabled:bg-(--composer-surface) has-disabled:opacity-100 dark:bg-(--composer-surface) dark:has-disabled:bg-(--composer-surface)",
-							// No focus ring / border flash while typing.
-							"has-[[data-slot=input-group-control]:focus-visible]:border-input has-[[data-slot=input-group-control]:focus-visible]:ring-0",
-							isFileDragOver &&
-								"border-primary/55 shadow-[inset_0_0_0_1px] shadow-primary/25 ring-2 ring-primary/35 [--composer-surface:color-mix(in_oklab,var(--primary)_5%,transparent)]",
+							flush
+								? [
+										// Sit on the rail ground; a faint top rule is the only
+										// separation from the transcript / suggestion chips.
+										"border-0 border-t border-border/40 bg-transparent",
+										"has-disabled:bg-transparent has-disabled:opacity-100 dark:bg-transparent dark:has-disabled:bg-transparent",
+										"has-[[data-slot=input-group-control]:focus]:border-border/40 has-[[data-slot=input-group-control]:focus-visible]:border-border/40 has-[[data-slot=input-group-control]:focus-visible]:ring-0",
+									]
+								: [
+										"border border-border [--composer-surface:var(--card)]",
+										"bg-(--composer-surface) has-disabled:bg-(--composer-surface) has-disabled:opacity-100 dark:bg-(--composer-surface) dark:has-disabled:bg-(--composer-surface)",
+										// No focus ring / border flash while typing.
+										"has-[[data-slot=input-group-control]:focus-visible]:border-input has-[[data-slot=input-group-control]:focus-visible]:ring-0",
+										isFileDragOver &&
+											"border-primary/55 shadow-[inset_0_0_0_1px] shadow-primary/25 ring-2 ring-primary/35 [--composer-surface:color-mix(in_oklab,var(--primary)_5%,transparent)]",
+									],
 						)}
 						accept={COMPOSER_IMAGE_ACCEPT}
 						multiple
@@ -620,7 +685,7 @@ export function AgentComposer(props: AgentComposerProps) {
 							workspaceFooter ? (
 								// Workspace tabs keep the model/mode reachable even when the
 								// composer is dragged down to the compact single-line shape.
-								<PromptInputFooter className="flex-nowrap items-center gap-1 overflow-hidden px-3 pb-2">
+								<PromptInputFooter className="@container/composer-foot flex-nowrap items-center gap-1 overflow-hidden px-3 pb-2">
 									<PromptInputTools className="min-w-0 flex-1 flex-nowrap gap-1 overflow-hidden">
 										<ComposerToolbar addButton={addMenu} />
 										{props.footerStart}
@@ -631,7 +696,9 @@ export function AgentComposer(props: AgentComposerProps) {
 						) : (
 							<PromptInputFooter
 								className={cn(
-									"items-end gap-x-2 gap-y-1.5 px-3 pb-2.5",
+									// Query container: the Agent trigger drops its name on a
+									// narrow rail so the model name keeps room.
+									"@container/composer-foot items-end gap-x-2 gap-y-1.5 px-3 pb-2.5",
 									workspaceFooter ? "flex-nowrap overflow-hidden" : "flex-wrap",
 								)}
 							>

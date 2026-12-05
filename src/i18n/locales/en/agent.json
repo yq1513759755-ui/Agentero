@@ -8,6 +8,7 @@
 		"notInstalled": "Not installed"
 	},
 	"defaultName": "Agent",
+	"panelTitle": "Chat",
 	"conversationToc": {
 		"label": "Conversation navigation",
 		"turn": "Turn {{number}}",
@@ -38,9 +39,6 @@
 		"description": "The 32KB limit also counts global instructions (~/.codex/AGENTS.md) and per-session instructions. This does not necessarily mean the current Vault AGENTS.md is over the limit."
 	},
 	"switchAgent": "Switch Agent",
-	"configBar": {
-		"label": "Model and session options"
-	},
 	"suggestions": {
 		"summarizePaper": "Summarize the open paper",
 		"askLibrary": "Ask a question across my library",
@@ -170,7 +168,7 @@
 	},
 	"empty": {
 		"title": "Chat with your Vault",
-		"description": "Messages go to your Agent. Click the Agent name above to switch.",
+		"description": "Messages go to your Agent. Click the Agent name to switch.",
 		"writingDescription": "The open manuscript is attached. Select a passage in the source or the PDF to ask about it.",
 		"waiting": "Waiting for Agent…"
 	},

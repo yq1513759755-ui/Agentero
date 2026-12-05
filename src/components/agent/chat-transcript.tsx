@@ -54,7 +54,6 @@ import {
 	ReasoningContent,
 	ReasoningTrigger,
 } from "@/components/agent/elements/reasoning";
-import { Suggestion } from "@/components/agent/elements/suggestion";
 import {
 	Tool,
 	ToolContent,
@@ -120,7 +119,6 @@ import {
 	isPendingAskUserToolStatus,
 	parseAskUserQuestions,
 	streamingLabel,
-	suggestionItems,
 	type ToolAskUserRecord,
 	toolPartState,
 } from "@/lib/agent/chat-state";
@@ -1448,7 +1446,6 @@ export const ChatTranscript = memo(function ChatTranscript({
 		const tab = state.tabs.find((tab) => tab.id === state.activeTabId);
 		return Boolean(tab && (tab.texRoot || isTexPath(tab.path)));
 	});
-	const suggestions = suggestionItems(writing);
 	const rowHandlers = useMemo<RowHandlers>(
 		() => ({
 			isEditBlockedByIme: (event) =>
@@ -1545,7 +1542,7 @@ export const ChatTranscript = memo(function ChatTranscript({
 								{welcome}
 							</MessageScrollerItem>
 						</MessageScrollerContent>
-					) : (
+					) : zhihuEmpty || activeTabIsRunning || activeTabId !== "draft" ? (
 						<MessageScrollerContent>
 							<MessageScrollerItem className="flex w-full flex-col gap-6">
 								<ConversationEmptyState
@@ -1557,33 +1554,20 @@ export const ChatTranscript = memo(function ChatTranscript({
 								>
 									{zhihuEmpty ? (
 										<ZhihuDiscussions paper={paper} />
-									) : activeTabId === "draft" || activeTabIsRunning ? (
+									) : activeTabIsRunning ? (
 										<div className="mt-4 flex w-full max-w-sm flex-col items-stretch gap-2">
-											{activeTabIsRunning ? (
-												<Shimmer className="text-center text-sm">
-													{t("empty.waiting")}
-												</Shimmer>
-											) : (
-												suggestions.map((item) => {
-													const label = t(`suggestions.${item.key}`);
-													return (
-														<Suggestion
-															key={item.key}
-															suggestion={label}
-															className="h-auto w-full justify-start whitespace-normal rounded-lg px-3 py-2.5 text-left hover:shadow-raised"
-															onClick={(value) =>
-																onSendSuggestion(value, item.workflow)
-															}
-															disabled={activeTabIsRunning}
-														/>
-													);
-												})
-											)}
+											<Shimmer className="text-center text-sm">
+												{t("empty.waiting")}
+											</Shimmer>
 										</div>
 									) : null}
 								</ConversationEmptyState>
 							</MessageScrollerItem>
 						</MessageScrollerContent>
+					) : (
+						// Fresh draft: keep the transcript empty. Starter prompts sit
+						// in the composer, directly above the input card.
+						<MessageScrollerContent className="flex-1" />
 					)
 				) : (
 					<TranscriptBody

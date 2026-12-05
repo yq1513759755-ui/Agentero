@@ -11,7 +11,6 @@ import {
 } from "@/components/agent/agent-ask-user-surface";
 import { AgentComposer } from "@/components/agent/agent-composer";
 import {
-	AgentConfigBar,
 	ComposerCollaborationSelector,
 	ComposerFastToggle,
 } from "@/components/agent/agent-config-bar";
@@ -21,6 +20,7 @@ import { AgentSessionHeader } from "@/components/agent/agent-session-header";
 import { AgentSwitcher } from "@/components/agent/agent-switcher";
 import { ChatTranscript } from "@/components/agent/chat-transcript";
 import { ComposerModelSelector } from "@/components/agent/composer/composer-model-selector";
+import { DraftSuggestions } from "@/components/agent/draft-suggestions";
 import { useAgentPanelActions } from "@/components/agent/hooks/use-agent-panel-actions";
 import { MessageSelectionBar } from "@/components/agent/message-selection-bar";
 import { PiProjectTrustNotice } from "@/components/agent/pi-project-trust-notice";
@@ -41,10 +41,11 @@ import {
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
+	getActiveLines,
 	useActiveChatLines,
 	useAgentSessionStore,
 } from "@/lib/agent/agent-session-store";
-import type { AgentTemplate } from "@/lib/agent/api";
+import { type AgentTemplate, isChatOnlyAgentTemplate } from "@/lib/agent/api";
 import type { AgentOption } from "@/lib/agent/chat-state";
 import { useMessageSelectionStore } from "@/lib/agent/message-selection-store";
 import { cn } from "@/lib/core/utils";
@@ -53,6 +54,9 @@ const COMPOSER_DEFAULT_HEIGHT_PX = 208;
 const COMPOSER_MIN_HEIGHT_PX = 88;
 const COMPOSER_MAX_HEIGHT_PX = 360;
 const COMPOSER_COMPACT_THRESHOLD_PX = 160;
+/** Rail blank-draft default. Below the compact threshold so the shell hugs
+ *  the single-line field instead of leaving a short empty band. */
+const COMPOSER_RAIL_DRAFT_HEIGHT_PX = 128;
 /**
  * Workspace tabs (Agent window) use two thirds of the rail's composer
  * height, with a matching compact threshold for short windows.
@@ -62,16 +66,40 @@ const WORKSPACE_COMPOSER_SCALE = 2 / 3;
 const WINDOW_COMPACT_THRESHOLD_PX = 600;
 const TRANSCRIPT_MIN_HEIGHT_PX = 160;
 
-// PERF: memoized at the usage site (definition file shared) — every prop is a
-// primitive, stable state, or an identity-stable handler, so the config bar
-// bails out on unrelated panel re-renders (streaming phase flips, typing).
-const AgentConfigBarMemo = memo(AgentConfigBar);
-
 function toggleWorkStatusCard() {
 	const prefs = workStatusPrefsStore.getState();
 	if (prefs.cardHidden) prefs.showCard();
 	else prefs.hideCard();
 }
+
+/**
+ * Rail header title. The right-sidebar tab already shows
+ * `sessionRef.title || panel title`, so never repeat that string. Only the
+ * popped-out Agent window keeps a session name here: its window chrome is
+ * always the panel title.
+ */
+const RailSessionTitle = memo(function RailSessionTitle({
+	activeTabId,
+	fallback,
+	chromeShowsSessionTitle,
+}: {
+	activeTabId: string;
+	fallback: string;
+	chromeShowsSessionTitle: boolean;
+}) {
+	const title = useAgentSessionStore(
+		(s) => s.sessions.find((item) => item.id === activeTabId)?.title ?? "",
+	);
+	const label = title.trim();
+	if (chromeShowsSessionTitle || !label || label === fallback.trim()) {
+		return null;
+	}
+	return (
+		<span className="min-w-0 truncate px-0.5 font-medium" title={label}>
+			{label}
+		</span>
+	);
+});
 
 /** Isolated header subscriber so AgentPanel itself never re-renders on stream line flushes. */
 const AgentWorkspaceHeaderSlot = memo(function AgentWorkspaceHeaderSlot({
@@ -194,6 +222,42 @@ function initialComposerHeightPx(workspace: boolean): number {
 	);
 }
 
+/** Right-rail (and pop-out) draft with no transcript yet. Height is not
+ *  persisted; only an in-session drag / keyboard resize is treated as a
+ *  user size and left alone. */
+function isFreshRailDraft({
+	workspace,
+	wide,
+	activeTabId,
+	restoring,
+	hydratingSessionId,
+	lineCount,
+}: {
+	workspace: boolean;
+	wide: boolean;
+	activeTabId: string;
+	restoring: boolean;
+	hydratingSessionId: string | null;
+	lineCount: number;
+}): boolean {
+	return (
+		!workspace &&
+		!wide &&
+		activeTabId === "draft" &&
+		lineCount === 0 &&
+		!restoring &&
+		hydratingSessionId !== activeTabId
+	);
+}
+
+/** Accessible name and header fallback when the host does not pass `title`. */
+export function resolveAgentPanelTitle(
+	title: string | undefined,
+	t: (key: "panelTitle") => string,
+): string {
+	return title ?? t("panelTitle");
+}
+
 export type { AgentPanelProps } from "@/components/agent/types";
 
 export const AgentPanel = memo(function AgentPanel({
@@ -208,7 +272,8 @@ export const AgentPanel = memo(function AgentPanel({
 	className,
 	headerActions,
 	autoFocus = false,
-	title = "Chat",
+	title: titleProp,
+	chromeShowsSessionTitle = false,
 	onOpenAgentSettings,
 	onOpenSource,
 	onOpenArtifact,
@@ -223,6 +288,7 @@ export const AgentPanel = memo(function AgentPanel({
 	workspace = false,
 }: AgentPanelProps) {
 	const { t } = useTranslation("agent");
+	const title = resolveAgentPanelTitle(titleProp, t);
 	const panel = useAgentPanel({
 		vaultPath,
 		selectedPath,
@@ -245,9 +311,25 @@ export const AgentPanel = memo(function AgentPanel({
 		COMPOSER_COMPACT_THRESHOLD_PX,
 		workspace,
 	);
-	const [composerHeightPx, setComposerHeightPx] = useState(() =>
-		initialComposerHeightPx(workspace),
+	// Boolean only, so streaming line flushes do not re-render AgentPanel.
+	const hasActiveLines = useAgentSessionStore(
+		(s) => getActiveLines(s.sessions, s.activeTabId, s.draftLines).length > 0,
 	);
+	const freshRailDraft = isFreshRailDraft({
+		workspace,
+		wide,
+		activeTabId: panel.activeTabId,
+		restoring: restoringHistory,
+		hydratingSessionId: panel.hydratingSessionId,
+		lineCount: hasActiveLines ? 1 : 0,
+	});
+	const [composerHeightPx, setComposerHeightPx] = useState(() =>
+		freshRailDraft
+			? COMPOSER_RAIL_DRAFT_HEIGHT_PX
+			: initialComposerHeightPx(workspace),
+	);
+	// In-session only: height is React state, not a stored preference.
+	const userResizedComposerRef = useRef(false);
 	// Track short-window edge so we only auto-collapse once when crossing below
 	// the threshold — never lock the user out of dragging back to expanded.
 	const windowWasShortRef = useRef(
@@ -299,6 +381,7 @@ export const AgentPanel = memo(function AgentPanel({
 			event.preventDefault();
 			const startY = event.clientY;
 			const startHeight = composerHeightPx;
+			userResizedComposerRef.current = true;
 
 			const handlePointerMove = (moveEvent: PointerEvent) => {
 				const deltaY = startY - moveEvent.clientY;
@@ -318,43 +401,50 @@ export const AgentPanel = memo(function AgentPanel({
 		(event: ReactKeyboardEvent<HTMLButtonElement>) => {
 			const smallStep = event.shiftKey ? 32 : 16;
 			const largeStep = 64;
+			const apply = (next: number) => {
+				userResizedComposerRef.current = true;
+				setComposerHeightPx(clampComposerHeight(next));
+			};
 			switch (event.key) {
 				case "ArrowUp":
 					event.preventDefault();
-					setComposerHeightPx((height) =>
-						clampComposerHeight(height + smallStep),
-					);
+					apply(composerHeightPx + smallStep);
 					break;
 				case "ArrowDown":
 					event.preventDefault();
-					setComposerHeightPx((height) =>
-						clampComposerHeight(height - smallStep),
-					);
+					apply(composerHeightPx - smallStep);
 					break;
 				case "PageUp":
 					event.preventDefault();
-					setComposerHeightPx((height) =>
-						clampComposerHeight(height + largeStep),
-					);
+					apply(composerHeightPx + largeStep);
 					break;
 				case "PageDown":
 					event.preventDefault();
-					setComposerHeightPx((height) =>
-						clampComposerHeight(height - largeStep),
-					);
+					apply(composerHeightPx - largeStep);
 					break;
 				case "Home":
 					event.preventDefault();
-					setComposerHeightPx(clampComposerHeight(COMPOSER_MIN_HEIGHT_PX));
+					apply(COMPOSER_MIN_HEIGHT_PX);
 					break;
 				case "End":
 					event.preventDefault();
-					setComposerHeightPx(clampComposerHeight(COMPOSER_MAX_HEIGHT_PX));
+					apply(COMPOSER_MAX_HEIGHT_PX);
 					break;
 			}
 		},
-		[clampComposerHeight],
+		[clampComposerHeight, composerHeightPx],
 	);
+	useEffect(() => {
+		if (workspace || wide || userResizedComposerRef.current) return;
+		const desired = freshRailDraft
+			? COMPOSER_RAIL_DRAFT_HEIGHT_PX
+			: initialComposerHeightPx(workspace);
+		setComposerHeightPx((height) => {
+			const next = clampComposerHeight(desired);
+			return next === height ? height : next;
+		});
+	}, [clampComposerHeight, freshRailDraft, wide, workspace]);
+
 	const composerCompact = composerHeightPx <= compactThresholdPx;
 	// Compact mode hugs content (no fixed height) so the shell does not leave a
 	// empty band under the single-line input. Non-compact keeps the resize budget.
@@ -500,8 +590,8 @@ export const AgentPanel = memo(function AgentPanel({
 		toolAskUserRequest,
 	});
 
-	// PERF: latest-ref wrappers keep memoized children (ChatTranscript,
-	// AgentConfigBar) props identity-stable — the sub-hooks return plain
+	// PERF: latest-ref wrappers keep memoized children (ChatTranscript)
+	// props identity-stable — the sub-hooks return plain
 	// functions whose identity changes every render. Wrappers always call
 	// the freshest handler, so stability never means stale closures.
 	const latestTranscriptHandlersRef = useRef({
@@ -605,18 +695,66 @@ export const AgentPanel = memo(function AgentPanel({
 		],
 	);
 
-	const workspaceFooterStart = workspace ? (
+	const modelSelector = (
+		<ComposerModelSelector
+			open={modelSelectorOpen}
+			onOpenChange={setModelSelectorOpen}
+			models={models}
+			groupedModels={groupedModels}
+			modelId={modelId}
+			selectedModelName={selectedModelName}
+			favoriteIds={favoriteIds}
+			warming={warming}
+			onPickModel={handlePickModel}
+			onToggleFavorite={toggleFavorite}
+			effortOptions={effortOptions}
+			reasoningEffort={reasoningEffort}
+			onReasoningEffortChange={pickReasoningEffort}
+			align={workspace ? "end" : "start"}
+		/>
+	);
+	const collaborationSelector = (
+		<ComposerCollaborationSelector
+			options={collaborationOptions}
+			value={collaborationModeId}
+			selectedName={selectedCollaborationName}
+			onPick={pickCollaborationMode}
+			labelPrefix={false}
+			icon={<PencilLine className="size-3.5 shrink-0" aria-hidden />}
+		/>
+	);
+	const fastToggle = (
+		<ComposerFastToggle
+			fastAvailable={fastAvailable}
+			fastEnabled={fastEnabled}
+			onToggle={toggleFastEnabled}
+		/>
+	);
+	// Workspace: mode leads the composer foot, fast + model sit by Send.
+	// Rail / pop-out: Agent + model stay in the foot; collaboration lives
+	// in the Agent switcher menu so the row stays attach / Agent / model.
+	const composerFooterStart = workspace ? (
 		<div className="flex min-w-0 items-center gap-1">
-			<ComposerCollaborationSelector
-				options={collaborationOptions}
-				value={collaborationModeId}
-				selectedName={selectedCollaborationName}
-				onPick={pickCollaborationMode}
-				labelPrefix={false}
-				icon={<PencilLine className="size-3.5 shrink-0" aria-hidden />}
-			/>
+			{collaborationSelector}
 		</div>
-	) : null;
+	) : (
+		<div className="flex min-w-0 flex-nowrap items-center gap-0.5">
+			<AgentSwitcher
+				options={options}
+				selected={selected}
+				selectedAgentId={selectedAgentId}
+				disabled={agentSwitchDisabled}
+				onSelect={handleSelectAgent}
+				onOpenAgentSettings={onOpenAgentSettings}
+				side="top"
+				constrainToAgentPanel
+				collaborationOptions={collaborationOptions}
+				collaborationModeId={collaborationModeId}
+				onPickCollaborationMode={pickCollaborationMode}
+			/>
+			{modelSelector}
+		</div>
+	);
 	// Durable provider id keys the telemetry index the work-status rail reads.
 	const providerSessionId = useAgentSessionStore(
 		useCallback(
@@ -646,37 +784,81 @@ export const AgentPanel = memo(function AgentPanel({
 			/>
 		) : null;
 
-	const workspaceFooterEnd = workspace ? (
-		<div className="flex min-w-0 shrink items-center gap-1">
-			<ComposerFastToggle
-				fastAvailable={fastAvailable}
-				fastEnabled={fastEnabled}
-				onToggle={toggleFastEnabled}
-			/>
-			<ComposerModelSelector
-				open={modelSelectorOpen}
-				onOpenChange={setModelSelectorOpen}
-				models={models}
-				groupedModels={groupedModels}
-				modelId={modelId}
-				selectedModelName={selectedModelName}
-				favoriteIds={favoriteIds}
-				warming={warming}
-				onPickModel={handlePickModel}
-				onToggleFavorite={toggleFavorite}
-				effortOptions={effortOptions}
-				reasoningEffort={reasoningEffort}
-				onReasoningEffortChange={pickReasoningEffort}
-			/>
-		</div>
+	const isDraft = activeTabId === "draft";
+	const railSessionActions = !isDraft ? (
+		<>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<button
+						type="button"
+						aria-label={t("fork.action")}
+						onClick={() => void actions.handleForkSession()}
+						className="apple-press flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
+					>
+						<GitFork className="size-3.5" />
+					</button>
+				</TooltipTrigger>
+				<TooltipContent side="bottom" className="text-xs">
+					{t("fork.action")}
+				</TooltipContent>
+			</Tooltip>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<button
+						type="button"
+						aria-label={t("saveNote.action")}
+						onClick={actions.handleSaveSessionToNote}
+						className="apple-press flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
+					>
+						<FilePlus2 className="size-3.5" />
+					</button>
+				</TooltipTrigger>
+				<TooltipContent side="bottom" className="text-xs">
+					{t("saveNote.action")}
+				</TooltipContent>
+			</Tooltip>
+		</>
 	) : null;
+	const railHistory = (
+		<SidebarHistoryTrailing
+			historyOpen={historyOpen}
+			separateHistory={suppressHistoryImport}
+			agentId={selectedAgentId}
+			agentName={selected?.name ?? "Agent"}
+			vaultPath={vaultPath}
+			onHistoryOpenChange={setHistoryOpen}
+			activeTabId={activeTabId}
+			submitting={submitting}
+			headerActions={headerActions}
+			onNewConversation={newConversation}
+			showNewConversation={!isDraft}
+			sessionActions={chromeShowsSessionTitle ? railSessionActions : undefined}
+			inComposerFooter={chromeShowsSessionTitle}
+			onOpenSession={openHistorySession}
+			onDeleteSession={removeHistorySession}
+		/>
+	);
+	const composerFooterEnd = workspace ? (
+		<div className="flex min-w-0 shrink items-center gap-1">
+			{fastToggle}
+			{modelSelector}
+		</div>
+	) : (
+		<div className="flex min-w-0 shrink items-center gap-0.5">
+			{chromeShowsSessionTitle ? railHistory : null}
+			{fastToggle}
+		</div>
+	);
 
 	return (
 		<section
 			ref={workStatusSectionRef}
 			data-agent-panel
 			className={cn(
-				"relative flex h-full min-h-0 select-none flex-col bg-sidebar",
+				"relative flex h-full min-h-0 select-none flex-col",
+				// Rail + popped-out window match the library surface. Workspace
+				// tabs and the wide Zen view keep the tinted sidebar fill.
+				workspace || wide ? "bg-sidebar" : "bg-background",
 				workspace && "agent-workspace-panel",
 				className,
 			)}
@@ -715,114 +897,40 @@ export const AgentPanel = memo(function AgentPanel({
 								workStatusVisible ? toggleWorkStatusCard : undefined
 							}
 						/>
-					) : (
-						<>
-							<PaneHeader
-								trailing={
-									<div className="flex items-center gap-0.5">
-										{showWorkStatusRestore ? (
-											<Tooltip>
-												<TooltipTrigger asChild>
-													<button
-														type="button"
-														aria-label={t("workStatus.show")}
-														onClick={() =>
-															workStatusPrefsStore.getState().showCard()
-														}
-														className="apple-press flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-													>
-														<PanelRight className="size-3.5" />
-													</button>
-												</TooltipTrigger>
-												<TooltipContent side="bottom" className="text-xs">
-													{t("workStatus.show")}
-												</TooltipContent>
-											</Tooltip>
-										) : null}
-										{activeTabId !== "draft" ? (
-											<>
-												<Tooltip>
-													<TooltipTrigger asChild>
-														<button
-															type="button"
-															aria-label={t("fork.action")}
-															onClick={() => void actions.handleForkSession()}
-															className="apple-press flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
-														>
-															<GitFork className="size-3.5" />
-														</button>
-													</TooltipTrigger>
-													<TooltipContent side="bottom" className="text-xs">
-														{t("fork.action")}
-													</TooltipContent>
-												</Tooltip>
-												<Tooltip>
-													<TooltipTrigger asChild>
-														<button
-															type="button"
-															aria-label={t("saveNote.action")}
-															onClick={actions.handleSaveSessionToNote}
-															className="apple-press flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
-														>
-															<FilePlus2 className="size-3.5" />
-														</button>
-													</TooltipTrigger>
-													<TooltipContent side="bottom" className="text-xs">
-														{t("saveNote.action")}
-													</TooltipContent>
-												</Tooltip>
-											</>
-										) : null}
-										<SidebarHistoryTrailing
-											historyOpen={historyOpen}
-											separateHistory={suppressHistoryImport}
-											agentId={selectedAgentId}
-											agentName={selected?.name ?? "Agent"}
-											vaultPath={vaultPath}
-											onHistoryOpenChange={setHistoryOpen}
-											activeTabId={activeTabId}
-											submitting={submitting}
-											headerActions={headerActions}
-											onNewConversation={newConversation}
-											onOpenSession={openHistorySession}
-											onDeleteSession={removeHistorySession}
-										/>
-									</div>
-								}
-							>
-								<AgentSwitcher
-									options={options}
-									selected={selected}
-									selectedAgentId={selectedAgentId}
-									disabled={hasRunningSessions || switching || submitting}
-									onSelect={(opt) => void selectAgent(opt)}
-									onOpenAgentSettings={onOpenAgentSettings}
-								/>
-							</PaneHeader>
-
-							<AgentConfigBarMemo
-								modelSelectorOpen={modelSelectorOpen}
-								onModelSelectorOpenChange={setModelSelectorOpen}
-								models={models}
-								groupedModels={groupedModels}
-								modelId={modelId}
-								selectedModelName={selectedModelName}
-								favoriteIds={favoriteIds}
-								warming={warming}
-								onPickModel={handlePickModel}
-								onToggleFavorite={toggleFavorite}
-								collaborationOptions={collaborationOptions}
-								collaborationModeId={collaborationModeId}
-								selectedCollaborationName={selectedCollaborationName}
-								onPickCollaborationMode={pickCollaborationMode}
-								effortOptions={effortOptions}
-								reasoningEffort={reasoningEffort}
-								onReasoningEffortChange={pickReasoningEffort}
-								fastAvailable={fastAvailable}
-								fastEnabled={fastEnabled}
-								onFastEnabledToggle={toggleFastEnabled}
+					) : chromeShowsSessionTitle ? null : (
+						<PaneHeader
+							trailing={
+								<div className="flex items-center gap-0.5">
+									{showWorkStatusRestore ? (
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<button
+													type="button"
+													aria-label={t("workStatus.show")}
+													onClick={() =>
+														workStatusPrefsStore.getState().showCard()
+													}
+													className="apple-press flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+												>
+													<PanelRight className="size-3.5" />
+												</button>
+											</TooltipTrigger>
+											<TooltipContent side="bottom" className="text-xs">
+												{t("workStatus.show")}
+											</TooltipContent>
+										</Tooltip>
+									) : null}
+									{railSessionActions}
+									{railHistory}
+								</div>
+							}
+						>
+							<RailSessionTitle
+								activeTabId={activeTabId}
+								fallback={title}
+								chromeShowsSessionTitle={chromeShowsSessionTitle}
 							/>
-						</>
+						</PaneHeader>
 					)}
 
 					<div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
@@ -880,30 +988,53 @@ export const AgentPanel = memo(function AgentPanel({
 							/>
 						) : !askUserActive ? (
 							<>
-								<PiProjectTrustNotice
-									vaultPath={vaultPath}
-									agentId={selected?.id}
-									template={selected?.template}
-									disabled={hasRunningSessions}
-								/>
-								{fixedComposerHeight ? null : (
-									<button
-										type="button"
-										aria-label={t("composer.resizeHandle")}
-										title={t("composer.resizeHandle")}
-										className="group relative h-2 shrink-0 cursor-row-resize touch-none bg-muted/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-										onPointerDown={onComposerResizePointerDown}
-										onKeyDown={onComposerResizeKeyDown}
-									>
-										<div className="-translate-x-1/2 -translate-y-1/2 absolute top-1/2 left-1/2 h-px w-12 rounded-full bg-border transition-colors group-hover:bg-foreground/35 group-active:bg-foreground/45" />
-									</button>
-								)}
-
+								{/* Rail: clear the composer hairline. A fresh draft already has
+								    its starter chips below the notice, so skip it there. */}
+								<div
+									className={cn(
+										"empty:hidden",
+										!workspace && !wide && !freshRailDraft && "pb-2",
+									)}
+								>
+									<PiProjectTrustNotice
+										vaultPath={vaultPath}
+										agentId={selected?.id}
+										template={selected?.template}
+										disabled={hasRunningSessions}
+									/>
+								</div>
 								<AgentComposer
 									wide={wide}
 									seamless={workspace}
-									footerStart={workspaceFooterStart}
-									footerEnd={workspaceFooterEnd}
+									flush={!workspace && !wide}
+									onResizePointerDown={
+										fixedComposerHeight
+											? undefined
+											: onComposerResizePointerDown
+									}
+									onResizeKeyDown={
+										fixedComposerHeight ? undefined : onComposerResizeKeyDown
+									}
+									footerStart={composerFooterStart}
+									footerEnd={composerFooterEnd}
+									aboveShell={
+										workspace ? undefined : (
+											<DraftSuggestions
+												activeTabId={activeTabId}
+												activeTabIsRunning={activeTabIsRunning}
+												restoring={restoringHistory}
+												hydratingSessionId={hydratingSessionId}
+												hasWelcome={Boolean(welcome)}
+												chatOnlyTemplate={isChatOnlyAgentTemplate(
+													selected?.template ?? null,
+												)}
+												paperTitle={
+													selectedPaperTitle ?? selectedPaperMeta?.title ?? null
+												}
+												onSendSuggestion={sendSuggestion}
+											/>
+										)
+									}
 									autoFocus={autoFocus}
 									heightPx={composerDisplayHeightPx}
 									compact={composerCompact}

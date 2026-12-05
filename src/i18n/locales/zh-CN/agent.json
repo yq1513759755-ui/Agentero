@@ -8,6 +8,7 @@
 		"notInstalled": "未安装"
 	},
 	"defaultName": "Agent",
+	"panelTitle": "对话",
 	"conversationToc": {
 		"label": "对话导航",
 		"turn": "第 {{number}} 轮对话",
@@ -38,9 +39,6 @@
 		"description": "32KB 上限包含全局指令（~/.codex/AGENTS.md）和会话级指令，不一定是当前知识库的 AGENTS.md 超限。"
 	},
 	"switchAgent": "切换 Agent",
-	"configBar": {
-		"label": "模型与会话选项"
-	},
 	"suggestions": {
 		"summarizePaper": "总结当前论文",
 		"askLibrary": "就我的论文库提问",
@@ -170,7 +168,7 @@
 	},
 	"empty": {
 		"title": "与你的知识库对话",
-		"description": "消息会发送给你的 Agent。点击上方的名称可切换。",
+		"description": "消息会发送给你的 Agent。点击 Agent 名称可切换。",
 		"writingDescription": "当前稿件已经附上。在源码或 PDF 里选中一段，就可以针对它提问。",
 		"waiting": "正在等待 Agent…"
 	},
