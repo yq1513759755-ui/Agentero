@@ -1,8 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { COMPOSER_MENU_SURFACE } from "@/components/agent/composer/composer-menu-surface";
+import { ComposerMenuPopoverContent } from "@/components/agent/composer/composer-menu-surface";
 import { ContextPathIcon } from "@/components/agent/context-path-icon";
-import { PopoverContent } from "@/components/ui/popover";
 import { mentionPathHasChildren } from "@/lib/agent/mention";
 import { lookupPlazaMention } from "@/lib/agent/plaza-mention";
 import { cn } from "@/lib/core/utils";
@@ -35,15 +34,7 @@ export function ComposerMentionMenu({
 }) {
 	const { t } = useTranslation("agent");
 	return (
-		<PopoverContent
-			id="agent-mention-menu"
-			role="listbox"
-			side="top"
-			align="start"
-			sideOffset={8}
-			onOpenAutoFocus={(event) => event.preventDefault()}
-			className={COMPOSER_MENU_SURFACE}
-		>
+		<ComposerMenuPopoverContent id="agent-mention-menu" role="listbox">
 			{mentionBrowseRoot ? (
 				<div className="mb-0.5 flex items-center gap-0.5 border-border/60 border-b px-0.5 pb-1">
 					<button
@@ -149,6 +140,6 @@ export function ComposerMentionMenu({
 					);
 				})
 			)}
-		</PopoverContent>
+		</ComposerMenuPopoverContent>
 	);
 }

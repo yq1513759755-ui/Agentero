@@ -22,7 +22,7 @@ import type {
 	ComponentProps,
 	KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PromptInputButton } from "@/components/agent/composer/prompt-input";
 import { ContextPathIcon } from "@/components/agent/context-path-icon";
@@ -186,7 +186,18 @@ export function ComposerAddMenu({
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 	const pickedRef = useRef(false);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const [boundary, setBoundary] = useState<HTMLElement | null>(null);
 	const { attachImages, picking } = useComposerImageAttach(disabled);
+
+	// Same panel element the model picker uses. Measure while open so a
+	// 28rem second-level pane stays inside a narrow rail.
+	useLayoutEffect(() => {
+		if (!open) return;
+		setBoundary(
+			triggerRef.current?.closest<HTMLElement>("[data-agent-panel]") ?? null,
+		);
+	}, [open]);
 
 	const papers = useMemo(
 		() => filterComposerAddMenuItems(data.papers, query),
@@ -501,6 +512,7 @@ export function ComposerAddMenu({
 		>
 			<PopoverTrigger asChild>
 				<PromptInputButton
+					ref={triggerRef}
 					className="size-7 text-foreground"
 					disabled={disabled}
 					aria-label={t("composer.addMenu.tooltip")}
@@ -513,6 +525,13 @@ export function ComposerAddMenu({
 				side="top"
 				align="start"
 				sideOffset={8}
+				collisionBoundary={boundary ?? undefined}
+				collisionPadding={8}
+				style={
+					boundary
+						? { maxWidth: Math.max(boundary.clientWidth - 16, 240) }
+						: undefined
+				}
 				aria-label={t("composer.addMenu.tooltip")}
 				onKeyDown={onMenuKeyDown}
 				onOpenAutoFocus={(event) => {

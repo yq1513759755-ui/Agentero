@@ -1,7 +1,6 @@
 import { Sparkles } from "lucide-react";
 import { cleanSkillDisplayName } from "@/components/agent/composer/composer-inline-dom";
-import { COMPOSER_MENU_SURFACE } from "@/components/agent/composer/composer-menu-surface";
-import { PopoverContent } from "@/components/ui/popover";
+import { ComposerMenuPopoverContent } from "@/components/agent/composer/composer-menu-surface";
 import type { AgentSkill } from "@/lib/agent";
 import type { AcpCommand } from "@/lib/agent/slash-commands";
 import { cn } from "@/lib/core/utils";
@@ -19,15 +18,7 @@ export function ComposerSkillMenu({
 	onSkillActiveIndexChange: (index: number) => void;
 }) {
 	return (
-		<PopoverContent
-			id="agent-skill-menu"
-			role="listbox"
-			side="top"
-			align="start"
-			sideOffset={8}
-			onOpenAutoFocus={(event) => event.preventDefault()}
-			className={COMPOSER_MENU_SURFACE}
-		>
+		<ComposerMenuPopoverContent id="agent-skill-menu" role="listbox">
 			{skillOptions.map((skill, index) => (
 				<button
 					key={skill.id}
@@ -56,7 +47,7 @@ export function ComposerSkillMenu({
 					) : null}
 				</button>
 			))}
-		</PopoverContent>
+		</ComposerMenuPopoverContent>
 	);
 }
 
@@ -72,15 +63,7 @@ export function ComposerSlashMenu({
 	onSlashActiveIndexChange: (index: number) => void;
 }) {
 	return (
-		<PopoverContent
-			id="agent-slash-menu"
-			role="listbox"
-			side="top"
-			align="start"
-			sideOffset={8}
-			onOpenAutoFocus={(event) => event.preventDefault()}
-			className={COMPOSER_MENU_SURFACE}
-		>
+		<ComposerMenuPopoverContent id="agent-slash-menu" role="listbox">
 			{slashOptions.map((command, index) => {
 				const isSkill = command.kind === "skill";
 				return (
@@ -120,6 +103,6 @@ export function ComposerSlashMenu({
 					</button>
 				);
 			})}
-		</PopoverContent>
+		</ComposerMenuPopoverContent>
 	);
 }
