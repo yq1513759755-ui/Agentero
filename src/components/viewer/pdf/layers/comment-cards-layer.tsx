@@ -147,6 +147,11 @@ type CommentCardsLayerProps = {
 	pageWidthPx: number;
 	/** Rendered page height in px (zoom-aware). */
 	pageHeightPx: number;
+	/**
+	 * Layout-region boxes (0–1 page fractions) the hover leader must route
+	 * around instead of crossing. Empty / unset keeps the plain page-edge fold.
+	 */
+	connectorObstacles?: readonly PdfAskNormalizedRect[];
 	/** Id of the card currently being edited in place; null when idle. */
 	editingId: string | null;
 	/** Resolvable wiki target; copy buttons only render when set. */
@@ -332,17 +337,482 @@ export function layoutCommentCards(
 	}));
 }
 
+/** Clearances tried in turn (roomiest first) between the leader and a region. */
+const CONNECTOR_PADS_PX = [6, 3.5, 1] as const;
+/** Regions wider than this page fraction are not folded into a column. */
+const CONNECTOR_WIDE_REGION = 0.62;
+/** Shortest y-gap a leader may run along (px, between padded boxes). */
+const CONNECTOR_MIN_CHANNEL_PX = 4;
+/** The leader may brush the attach word's own line for this many px past x1. */
+const CONNECTOR_DEPARTURE_PX = 3;
+/** Leading kept free around the attach line inside its containing region. */
+const CONNECTOR_LEADING_PX = 6;
+/** Samples per cubic when checking a curve against the obstacles. */
+const CONNECTOR_SAMPLES = 40;
+/** Cost (px per radian) of turning, so the gentler curve wins. */
+const CONNECTOR_TURN_COST_PX = 12;
+
+type ConnectorBox = { l: number; t: number; r: number; b: number };
+
 /**
- * Word / Feishu-style orthogonal leader from the nearest highlight segment to
- * the laid-out card's left midpoint, folding at the page's right edge.
- * Multi-line highlights pick the rect closest to the card (not the envelope mid).
- * Returns an SVG path `d` in screen-space pixels, or null when undrawable.
+ * Obstacle boxes in screen px. Narrow regions that overlap horizontally become
+ * one box per column (so the leader cannot slip between its paragraphs); wide
+ * regions (full-width titles, figures, tables) stay individual. Padded.
+ */
+function connectorBoxes(
+	obstacles: readonly PdfAskNormalizedRect[],
+	pageWidthPx: number,
+	pageHeightPx: number,
+	pad: number,
+): ConnectorBox[] {
+	type Cluster = { l: number; r: number; t: number; b: number; band: number };
+	const regions = obstacles
+		.filter(
+			(rect) =>
+				Number.isFinite(rect.x + rect.y + rect.w + rect.h) &&
+				rect.w > 0 &&
+				rect.h > 0,
+		)
+		.sort((a, b) => a.x - b.x)
+		.map((rect) => ({
+			wide: rect.w > CONNECTOR_WIDE_REGION,
+			l: rect.x,
+			r: rect.x + rect.w,
+			t: rect.y,
+			b: rect.y + rect.h,
+		}));
+	const wide = regions.filter((region) => region.wide);
+	const clusters: Cluster[] = [];
+	for (const region of regions) {
+		if (region.wide) continue;
+		// Columns are split by full-width regions (abstract, figures), so a
+		// header above them never merges into the column below.
+		const mid = (region.t + region.b) / 2;
+		const band = wide.filter((item) => item.b <= mid).length;
+		let target: Cluster | null = null;
+		let targetRatio = 0.5;
+		for (const cluster of clusters) {
+			if (cluster.band !== band) continue;
+			const overlap =
+				Math.min(cluster.r, region.r) - Math.max(cluster.l, region.l);
+			const ratio =
+				overlap / Math.min(cluster.r - cluster.l, region.r - region.l);
+			if (ratio >= targetRatio) {
+				target = cluster;
+				targetRatio = ratio;
+			}
+		}
+		if (target) {
+			target.l = Math.min(target.l, region.l);
+			target.r = Math.max(target.r, region.r);
+			target.t = Math.min(target.t, region.t);
+			target.b = Math.max(target.b, region.b);
+		} else clusters.push({ ...region, band });
+	}
+	return [...clusters, ...wide].map((box) => ({
+		l: box.l * pageWidthPx - pad,
+		t: box.t * pageHeightPx - pad,
+		r: box.r * pageWidthPx + pad,
+		b: box.b * pageHeightPx + pad,
+	}));
+}
+
+type Point = readonly [number, number];
+type Cubic = readonly [Point, Point, Point, Point];
+
+function insideBox(box: ConnectorBox, x: number, y: number): boolean {
+	return box.l < x && x < box.r && box.t < y && y < box.b;
+}
+
+/**
+ * Tightest layout region that contains the attach point, as a line-band
+ * obstacle: the highlight's y-span across that region's full width. The
+ * leader must not run through the rest of that line's glyphs.
+ */
+function attachLineBand(
+	obstacles: readonly PdfAskNormalizedRect[],
+	highlight: PdfAskNormalizedRect,
+	x1: number,
+	y1: number,
+	pageWidthPx: number,
+	pageHeightPx: number,
+	pad: number,
+): ConnectorBox | null {
+	const xn = x1 / pageWidthPx;
+	const yn = y1 / pageHeightPx;
+	let best: PdfAskNormalizedRect | null = null;
+	for (const rect of obstacles) {
+		const right = rect.x + rect.w;
+		const bottom = rect.y + rect.h;
+		// Inclusive: a first-line highlight often sits on the region's top
+		// edge, and a last word on its right edge.
+		if (rect.x <= xn && xn <= right + 1e-9 && rect.y <= yn && yn <= bottom) {
+			if (!best || rect.w < best.w) best = rect;
+		}
+	}
+	if (!best) return null;
+	return {
+		l: best.x * pageWidthPx,
+		r: (best.x + best.w) * pageWidthPx,
+		t: highlight.y * pageHeightPx - pad,
+		b: (highlight.y + highlight.h) * pageHeightPx + pad,
+	};
+}
+
+function cubicAt(c: Cubic, t: number): Point {
+	const u = 1 - t;
+	const w0 = u * u * u;
+	const w1 = 3 * u * u * t;
+	const w2 = 3 * u * t * t;
+	const w3 = t * t * t;
+	return [
+		w0 * c[0][0] + w1 * c[1][0] + w2 * c[2][0] + w3 * c[3][0],
+		w0 * c[0][1] + w1 * c[1][1] + w2 * c[2][1] + w3 * c[3][1],
+	];
+}
+
+function sampleCubics(curves: readonly Cubic[]): Point[] {
+	const points: Point[] = [];
+	curves.forEach((curve, index) => {
+		for (let i = index === 0 ? 0 : 1; i <= CONNECTOR_SAMPLES; i += 1) {
+			points.push(cubicAt(curve, i / CONNECTOR_SAMPLES));
+		}
+	});
+	return points;
+}
+
+/** Arc length plus turning and steep-run penalties, so a gentle S wins. */
+function curveCost(points: readonly Point[]): number {
+	let length = 0;
+	let turn = 0;
+	let steep = 0;
+	let heading: number | null = null;
+	for (let i = 1; i < points.length; i += 1) {
+		const dx = points[i][0] - points[i - 1][0];
+		const dy = points[i][1] - points[i - 1][1];
+		const step = Math.hypot(dx, dy);
+		if (step < 1e-6) continue;
+		length += step;
+		const next = Math.atan2(dy, dx);
+		if (heading != null) {
+			let delta = Math.abs(next - heading);
+			if (delta > Math.PI) delta = 2 * Math.PI - delta;
+			turn += delta;
+		}
+		heading = next;
+		// Steeper than ~63° pays; near-vertical stretches pay more, so a drop
+		// spread across a margin beats a late dive down the page edge.
+		const slope = Math.abs(dy) / Math.max(Math.abs(dx), 0.01);
+		if (slope > 2) steep += (slope - 2) * Math.abs(dy);
+	}
+	return length + turn * CONNECTOR_TURN_COST_PX + steep;
+}
+
+/**
+ * True when the first handle (or the first meaningful sample, if that handle
+ * sits on the start) leaves to the right, no steeper than about 45°.
+ */
+function startIsGentle(curves: readonly Cubic[]): boolean {
+	const [p0, c1, c2] = curves[0];
+	let dx = c1[0] - p0[0];
+	let dy = c1[1] - p0[1];
+	if (Math.hypot(dx, dy) < 1) {
+		dx = c2[0] - p0[0];
+		dy = c2[1] - p0[1];
+	}
+	return dx > 0 && dx >= Math.abs(dy);
+}
+
+type ConnectorScene = {
+	/** Every region box except the origin ones. */
+	others: readonly ConnectorBox[];
+	/** Boxes holding the attach point; only the leading rows are usable. */
+	origin: readonly ConnectorBox[];
+	lineBand: ConnectorBox | null;
+	x1: number;
+	y1: number;
+	pageHeightPx: number;
+};
+
+/** True when the sampled curve stays in free space (but for the departure). */
+function curveIsClear(
+	points: readonly Point[],
+	scene: ConnectorScene,
+): boolean {
+	const { others, origin, lineBand, x1, y1, pageHeightPx } = scene;
+	const leadTop = (lineBand?.t ?? y1) - CONNECTOR_LEADING_PX;
+	const leadBottom = (lineBand?.b ?? y1) + CONNECTOR_LEADING_PX;
+	for (let i = 1; i < points.length; i += 1) {
+		const [x, y] = points[i];
+		if (y < 0 || y > pageHeightPx || x < x1 - 0.01) return false;
+		// The word's own line may be brushed only while leaving it, and only
+		// inside the line's rows.
+		const departing =
+			x <= x1 + CONNECTOR_DEPARTURE_PX && y >= leadTop && y <= leadBottom;
+		if (others.some((box) => insideBox(box, x, y))) return false;
+		if (!departing) {
+			if (lineBand && insideBox(lineBand, x, y)) return false;
+			if (
+				(y < leadTop || y > leadBottom) &&
+				origin.some((box) => insideBox(box, x, y))
+			) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+/**
+ * Horizontal rows a leader may travel along: the card level, the leading
+ * around the attach line, and the free gaps between the padded boxes (page
+ * margins included).
+ */
+function connectorRows(
+	boxes: readonly ConnectorBox[],
+	lineBand: ConnectorBox | null,
+	y1: number,
+	y2: number,
+	pageHeightPx: number,
+): number[] {
+	const rows = [y2, y1];
+	if (lineBand) {
+		rows.push(
+			lineBand.t - CONNECTOR_LEADING_PX,
+			lineBand.t - CONNECTOR_LEADING_PX * 0.8,
+			lineBand.b + CONNECTOR_LEADING_PX * 0.8,
+			lineBand.b + CONNECTOR_LEADING_PX,
+		);
+	}
+	const spans = boxes
+		.map((box) => [Math.max(0, box.t), Math.min(pageHeightPx, box.b)] as const)
+		.sort((a, b) => a[0] - b[0]);
+	let cursor = 0;
+	for (const [top, bottom] of spans) {
+		if (top - cursor >= CONNECTOR_MIN_CHANNEL_PX) {
+			rows.push((cursor + top) / 2);
+			// Just inside the gap, but not a row on the page edge itself.
+			if (cursor > 0) rows.push(cursor + 2);
+			rows.push(top - 2);
+			// A little further in, so a second cubic can ease down to the
+			// card without sagging into the column it just cleared.
+			if (top - 24 > cursor) rows.push(top - 24);
+		}
+		cursor = Math.max(cursor, bottom);
+	}
+	if (pageHeightPx - cursor >= CONNECTOR_MIN_CHANNEL_PX) {
+		rows.push((cursor + pageHeightPx) / 2);
+	}
+	const seen = new Set<number>();
+	return rows.filter((row) => {
+		const key = Math.round(row * 100);
+		if (row < 0 || row > pageHeightPx || seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+
+/**
+ * Smooth route from the attach point (x1, y1) to the card gap (x2, y2): the
+ * cheapest clear single cubic, else the cheapest clear pair of cubics that
+ * share a horizontal tangent at a waypoint. Both arrive at the card heading
+ * right, and both leave the word up-and-right or down-and-right — never
+ * straight up or down. Returns null when nothing is clear.
+ */
+/** Horizontal pulls for the first handle, never steeper than 45°. */
+function startPulls(ya: number, y1: number, span: number): number[] {
+	const rise = Math.abs(ya - y1);
+	const values = ya === y1 ? [0] : [];
+	for (const px of [
+		rise,
+		Math.max(rise, 8),
+		Math.max(rise, 12),
+		16,
+		0.12 * span,
+		0.2 * span,
+		0.3 * span,
+		0.45 * span,
+		0.6 * span,
+	]) {
+		if (px > 0 && px >= rise && px < span - 4) values.push(px);
+	}
+	const seen = new Set<number>();
+	return values.filter((px) => {
+		const key = Math.round(px * 10);
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+
+/**
+ * Longest stretch whose samples are steeper than ~79° from horizontal.
+ * A drop spread across a right-margin strip (~75°) is not counted; a rise
+ * packed into a narrow gutter is.
+ */
+function steepRunPx(points: readonly Point[]): number {
+	let maxRun = 0;
+	let run = 0;
+	for (let i = 1; i < points.length; i += 1) {
+		const dx = points[i][0] - points[i - 1][0];
+		const dy = points[i][1] - points[i - 1][1];
+		if (Math.abs(dy) > 5 * Math.max(Math.abs(dx), 1e-6)) {
+			run += Math.abs(dy);
+		} else {
+			maxRun = Math.max(maxRun, run);
+			run = 0;
+		}
+	}
+	return Math.max(maxRun, run);
+}
+
+function routeConnector(
+	scene: ConnectorScene,
+	boxes: readonly ConnectorBox[],
+	x2: number,
+	y2: number,
+	kind: "single" | "double",
+): { curves: Cubic[]; cost: number } | null {
+	const { x1, y1, lineBand, origin, others, pageHeightPx } = scene;
+	const dx = x2 - x1;
+	if (dx <= CONNECTOR_DEPARTURE_PX) return null;
+	const rows = connectorRows(boxes, lineBand, y1, y2, pageHeightPx);
+	const start: Point = [x1, y1];
+	const end: Point = [x2, y2];
+
+	let best: Cubic[] | null = null;
+	let bestCost = Number.POSITIVE_INFINITY;
+	const consider = (curves: Cubic[], points: Point[]) => {
+		if (!startIsGentle(curves)) return;
+		const first = curves[0];
+		const pull = first[1][0] - x1;
+		const span = first[3][0] - x1;
+		const preferred = Math.max(12, 0.12 * span);
+		const shy = pull > 0 && pull < preferred ? preferred - pull : 0;
+		// Penalize a long near-vertical stretch (e.g. climbing to the page
+		// top when a gap just above the columns would do) but still accept
+		// a short gutter rise when that is the only clear way around.
+		// Prefer the nearest clear channel (just above a column, not the
+		// page-top mid) when two routes are both clear.
+		const apex = curves.length === 2 ? curves[0][3][1] : first[1][1];
+		const detour = Math.abs(apex - y1) + Math.abs(apex - y2);
+		const cost =
+			curveCost(points) +
+			(curves.length - 1) * 80 +
+			shy +
+			steepRunPx(points) * 4 +
+			detour * 3;
+		if (cost < bestCost) {
+			bestCost = cost;
+			best = curves;
+		}
+	};
+
+	if (kind === "single") {
+		for (const ya of rows) {
+			for (const pull of startPulls(ya, y1, dx)) {
+				for (const b of [0.08, 0.12, 0.2, 0.25, 0.45, 0.65]) {
+					const curve: Cubic = [start, [x1 + pull, ya], [x2 - b * dx, y2], end];
+					if (curve[2][0] <= curve[1][0]) continue;
+					const points = sampleCubics([curve]);
+					if (curveIsClear(points, scene)) consider([curve], points);
+				}
+			}
+		}
+		return best == null ? null : { curves: best, cost: bestCost };
+	}
+
+	// Waypoints: spread along the way, the start of the right-margin strip,
+	// and the middle of any gutter between the origin column and the next
+	// one to the right.
+	const originRight = Math.max(x1, ...origin.map((box) => box.r));
+	const waypoints = [
+		14,
+		28,
+		0.2 * dx,
+		0.4 * dx,
+		0.6 * dx,
+		0.75 * dx,
+		0.85 * dx,
+	].map((offset) => x1 + offset);
+	if (originRight + 4 < x2 - 4) waypoints.push(originRight + 4);
+	for (const box of others) {
+		if (box.l - originRight >= 4 && box.l < x2) {
+			waypoints.push((originRight + box.l) / 2);
+			// Finish the gutter rise just left of the next column, so the
+			// curve can sweep right in the gap above it rather than at the
+			// page-top mid.
+			if (box.l - 4 > x1 + 8) waypoints.push(box.l - 4);
+		}
+		if (box.r > x1 + 4 && box.r < x2 - 8) waypoints.push(box.r + 4);
+	}
+
+	const secondLegClear = new Map<string, Point[] | null>();
+	for (const ym of rows) {
+		for (const xm of waypoints) {
+			if (xm <= x1 + 4 || xm >= x2 - 4) continue;
+			const mid: Point = [xm, ym];
+			const near = xm - x1;
+			const far = x2 - xm;
+			for (const b2 of [0.15, 0.3, 0.5, 0.75, 0.85, 0.9]) {
+				for (const b3 of [0.04, 0.08, 0.15, 0.3, 0.5]) {
+					// Keep the control polygon moving right: no kink at the card.
+					if (b2 + b3 > 1) continue;
+					const key = `${xm}|${ym}|${b2}|${b3}`;
+					const second: Cubic = [
+						mid,
+						[xm + b2 * far, ym],
+						[x2 - b3 * far, y2],
+						end,
+					];
+					const points = sampleCubics([second]);
+					secondLegClear.set(key, curveIsClear(points, scene) ? points : null);
+					if (!secondLegClear.get(key)) continue;
+					for (const ya of [ym, y1]) {
+						for (const pull of startPulls(ya, y1, near)) {
+							for (const b1 of [0.3, 0.55, 0.75, 0.9]) {
+								const first: Cubic = [
+									start,
+									[x1 + pull, ya],
+									[xm - b1 * near, ym],
+									mid,
+								];
+								if (first[2][0] <= first[1][0]) continue;
+								const firstPoints = sampleCubics([first]);
+								if (!curveIsClear(firstPoints, scene)) continue;
+								consider(
+									[first, second],
+									[...firstPoints, ...(secondLegClear.get(key) ?? []).slice(1)],
+								);
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return best == null ? null : { curves: best, cost: bestCost };
+}
+
+/**
+ * Leader from the nearest highlight segment to the laid-out card's left
+ * midpoint, drawn as a smooth cubic that arrives at the card heading right.
+ * Multi-line highlights pick the rect closest to the card (not the envelope
+ * mid). Returns an SVG path `d` in screen-space pixels, or null when
+ * undrawable.
+ *
+ * Without `obstacles` it is one S-shaped cubic. With the page's layout
+ * regions the curve never runs through the rest of the attach line or
+ * another column: it leaves the word into the leading, a gap or the margin
+ * and eases toward the card through free space (see {@link routeConnector}).
+ * When nothing is clear only the short stub into the card is drawn.
  */
 export function commentConnectorPath(
 	rects: readonly PdfAskNormalizedRect[],
 	placement: CommentCardPlacement,
 	pageWidthPx: number,
 	pageHeightPx: number,
+	obstacles?: readonly PdfAskNormalizedRect[],
 ): string | null {
 	if (rects.length === 0 || pageWidthPx <= 0 || pageHeightPx <= 0) return null;
 
@@ -373,11 +843,90 @@ export function commentConnectorPath(
 	const attachYNorm = Math.min(Math.max(y2Norm, best.y), best.y + best.h);
 	const x1 = round((best.x + best.w) * pageWidthPx);
 	const y1 = round(attachYNorm * pageHeightPx);
-	const xMid = round(pageWidthPx);
+	const xEdge = round(pageWidthPx);
 	const x2 = round(pageWidthPx + COMMENT_CARD_GAP_PX);
 	const y2Rounded = round(y2);
+	const stub = `M ${xEdge} ${y2Rounded} L ${x2} ${y2Rounded}`;
+	const dx = x2 - x1;
+	if (dx <= 0) return stub;
 
-	return `M ${x1} ${y1} L ${xMid} ${y1} L ${xMid} ${y2Rounded} L ${x2} ${y2Rounded}`;
+	const format = (curves: readonly Cubic[]) => {
+		let d = `M ${round(curves[0][0][0])} ${round(curves[0][0][1])}`;
+		for (const [, c1, c2, p] of curves) {
+			d += ` C ${round(c1[0])} ${round(c1[1])} ${round(c2[0])} ${round(c2[1])} ${round(p[0])} ${round(p[1])}`;
+		}
+		return d;
+	};
+
+	if (!obstacles?.length) {
+		const k = dx / 2;
+		return format([
+			[
+				[x1, y1],
+				[x1 + k, y1],
+				[x2 - k, y2Rounded],
+				[x2, y2Rounded],
+			],
+		]);
+	}
+
+	const scenes: { boxes: ConnectorBox[]; scene: ConnectorScene }[] = [];
+	for (const pad of CONNECTOR_PADS_PX) {
+		const boxes = connectorBoxes(obstacles, pageWidthPx, pageHeightPx, pad);
+		if (boxes.length === 0) return format(directCurve(x1, y1, x2, y2Rounded));
+		const origin = boxes.filter((box) => insideBox(box, x1, y1));
+		scenes.push({
+			boxes,
+			scene: {
+				others: boxes.filter((box) => !origin.includes(box)),
+				origin,
+				lineBand: attachLineBand(
+					obstacles,
+					best,
+					x1,
+					y1,
+					pageWidthPx,
+					pageHeightPx,
+					pad,
+				),
+				x1,
+				y1,
+				pageHeightPx,
+			},
+		});
+	}
+	// A slightly tighter pad with one clear cubic beats a roomier pad that
+	// can only do a two-cubic staircase.
+	for (const { boxes, scene } of scenes) {
+		const route = routeConnector(scene, boxes, x2, y2Rounded, "single");
+		if (route) return format(route.curves);
+	}
+	// Search every pad for doubles and keep the cheapest: a tighter pad
+	// that can use the gap just above a column beats a roomier pad that
+	// only has room at the page-top mid.
+	let bestDouble: Cubic[] | null = null;
+	let bestCost = Number.POSITIVE_INFINITY;
+	for (const { boxes, scene } of scenes) {
+		const route = routeConnector(scene, boxes, x2, y2Rounded, "double");
+		if (route && route.cost < bestCost) {
+			bestDouble = route.curves;
+			bestCost = route.cost;
+		}
+	}
+	if (bestDouble) return format(bestDouble);
+	return stub;
+}
+
+function directCurve(x1: number, y1: number, x2: number, y2: number): Cubic[] {
+	const k = (x2 - x1) / 2;
+	return [
+		[
+			[x1, y1],
+			[x1 + k, y1],
+			[x2 - k, y2],
+			[x2, y2],
+		],
+	];
 }
 
 /** Pin placement for a note editor's boxes; null when the draft has none. */
@@ -1097,6 +1646,7 @@ export const CommentCardsLayer = memo(function CommentCardsLayer({
 	items,
 	pageWidthPx,
 	pageHeightPx,
+	connectorObstacles,
 	editingId,
 	wikiTarget,
 	hoveredId,
@@ -1278,6 +1828,7 @@ export const CommentCardsLayer = memo(function CommentCardsLayer({
 					hoveredPlacement,
 					pageWidthPx,
 					pageHeightPx,
+					connectorObstacles,
 				)
 			: null;
 	const svgWidth = pageWidthPx + COMMENT_CARD_GAP_PX + COMMENT_CARD_WIDTH_PX;
@@ -1306,16 +1857,8 @@ export const CommentCardsLayer = memo(function CommentCardsLayer({
 					<path
 						d={connectorD}
 						fill="none"
-						className="stroke-background/95 dark:stroke-background/90"
-						strokeWidth={5}
-						strokeLinecap="round"
-						strokeLinejoin="round"
-					/>
-					<path
-						d={connectorD}
-						fill="none"
-						className="stroke-foreground/60"
-						strokeWidth={2.5}
+						className="stroke-foreground/40"
+						strokeWidth={1}
 						strokeLinecap="round"
 						strokeLinejoin="round"
 					/>
